@@ -12,6 +12,20 @@
 
 NVIDIA A100-PCIE-40GB , 峰值带宽在 1555 GB/s , CUDA版本为11.8.
 
+### 重跑 reduce_v8 时怎样对账带宽
+
+在本目录编译当前示例，用 Nsight Systems 记录 CUDA kernel 的执行，再读摘要。同名的两次 launch 会聚合到一行；在 GUI 的 CUDA GPU 时间线上可按 launch 顺序区分。这里无需开启设备级周期采样。
+
+```bash
+nvcc -O3 -arch=native -lineinfo reduce_v8_shfl_down_sync_pack.cu -o v8
+nsys profile --trace=cuda --sample=none --cpuctxsw=none -o reduce ./v8 33554432
+nsys stats --report cuda_gpu_kern_sum --format csv reduce.nsys-rep
+```
+
+本次 GB300 示例用 CUDA 13.0.88、Nsight Systems 2025.3.2 跑出 1216 个 block。第一个 kernel 读 `N` 个 float、写 `B` 个部分和，第二个读 `B` 个部分和、写一个 float。把两个 kernel 的执行时间相加，对应的逻辑流量为 `4 * (N + 2*B + 1)` 字节。上述输入对应 134,227,460 字节，报告中的 `Instances` 为 2。分母取同一行的 `Total Time`；如果看端到端延迟，还要另算 CPU 准备、拷贝及两次 launch 之间的空隙。
+
+该算法字节数计入请求的读写，L2 复用、内存事务粒度和 profiler 的计数范围会影响实际 DRAM 流量。与硬件百分比比较时，应先核对是 DRAM 字节、有效带宽还是峰值占比，以及 GB/s 与 GiB/s 的单位。单次冷启动 trace 适合检查 launch 和数量，做性能对比另需预热和重复采样。[有效带宽公式](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#effective-bandwidth-calculation) · [Nsight Systems 报告说明](https://docs.nvidia.com/nsight-systems/UserGuide/index.html)
+
 ### 构建BaseLine
 
 在问题介绍一节中的 Reduce 求和图实际上就指出了 BaseLine 的执行方式，我们将以树形图的方式去执行数据累加，最终得到总和。但由于GPU没有针对 global memory 的同步操作，所以博客指出我们可以通过将计算分成多个阶段的方式来避免 global memrory 的操作。如下图所示：
