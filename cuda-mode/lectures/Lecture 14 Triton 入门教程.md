@@ -1119,6 +1119,6 @@ ___
 - 官方文档：https://triton-lang.org/
 - LightLLM 仓库包含了许多实际的 Triton kernel：https://github.com/ModelTC/lightllm/tree/main/lightllm/common/basemodel/triton_kernel
 - Unsloth 仓库也包含了许多实际的 Triton kernel：https://github.com/unslothai/unsloth/tree/main/unsloth/kernels
-如果你对 GPU 编程和性能优化感兴趣，[cuda mode Discord](https://discord.gg/cudamode) 可能对你有帮助。本教程是作为他们精彩的 [讲座系列](https://www.youtube.com/@CUDAMODE) 的一部分编写的。
+如果你对 GPU 编程和性能优化感兴趣，[cuda mode Discord](https://discord.gg/gpumode) 可能对你有帮助。本教程是作为他们精彩的 [讲座系列](https://www.youtube.com/@GPUMODE) 的一部分编写的。
 
 
