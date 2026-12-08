@@ -53,6 +53,16 @@
 
 这一节我来盘点一下2024年我们经历的Fused MoE推理算子的演进，或者说各家开源推理框架的方案。
 
+## 一个持久化 MoE scheduler 的双缓冲槽何时可以复用
+
+前面的实现根据路由结果把专家工作切成多个 tile。持久化 kernel 还多了一份需要管理生命周期的数据：下一个 tile 的 task metadata。DeepGEMM 的 Mega MoE scheduler 为它准备了两个共享槽。一个槽的 full barrier 表示 task info 可以读取，另一个 empty barrier 通知生产端这个槽可以重写。矩阵乘法做完和元数据可以覆盖是两种不同的事件。[固定版本 scheduler](https://github.com/deepseek-ai/DeepGEMM/blob/78b69000794d0937b47ae3387eff7663410264d1/deep_gemm/include/deep_gemm/scheduler/mega_moe.cuh#L235-L252)
+
+跟一遍 `get_next_task` 可以看清索引。消费者先等当前槽的 full barrier，读出 `task_info`，随后把 `sched_stage_idx` 翻到下一个槽。调用 `release_task_info` 时再用 `sched_stage_idx ^ 1` 找回刚才读过的槽。例如入口为槽 0，读取后索引变成 1，释放的仍是槽 0。下一次从 1 翻回 0 时 phase 也会更新，区分不同轮次对同一槽的使用。
+
+上游 PR #441 在发出 empty 到达通知之前加入 CTA 作用域的 acquire-release fence，使先前的元数据读取与槽释放按所需顺序发生。对应的生产端在写入新 metadata 之前等待 empty。检查这种协议时，可以画出「取 task、翻转索引、完成依赖读取、通知释放、生产端覆写」五个事件，再把每个 barrier 匹配到同一个槽及 phase。单看 `get_next_task` 返回了一个局部变量，很容易漏掉与生产端的排序约束。
+
+[上游 PR 与提交差异](https://github.com/deepseek-ai/DeepGEMM/pull/441/files) · [BF16 Mega MoE 的实际调用位置](https://github.com/deepseek-ai/DeepGEMM/blob/78b69000794d0937b47ae3387eff7663410264d1/deep_gemm/include/deep_gemm/impls/sm100_bf16_mega_moe.cuh#L849-L862)
+
 ## VLLM/SGLang Triton Fused MoE
 
 这是VLLM/SGLang开源之初支持MoE模型的方案，直接使用了AnyScale开发的Triton Fused MoE算子，后面又在这个算子上做了一些优化包括开发Tuning策略，FP8 PerTensor, FP8 Blockwise，INT8 Fused MoE等等。目前处于功能丰富，但限制也明显，毕竟用Triton写的，相比于CutLass实现的Grouped GEMM会有性能上的削弱，并且由于Triton Grouped GEMM要求把每个expert的token数 padding到矩阵Tile config['M']的倍数引入的`moe_align_block_size` kernel也是一个开销无法忽略的算子，另外Triton Grouped GEMM1和silu等激活函数无法融合也持续增大了整个算子的overhead。关于这个Triton算子实现，硅基流动的zhuping在Triton中国做分享的时候做过一个Slides总结得比较好，我把这几页截图一下：
