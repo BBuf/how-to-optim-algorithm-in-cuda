@@ -74,26 +74,31 @@ gh pr checkout 9065
 
 我已经傻乎乎的set upstream或者手动cherry-pick pr很多年了。。。真的吐血
 
-# 0x3. SGLang 无视PyTorch版本和sgl-kernel的版本运行
+# 0x3. 二分 SGLang 回归时，怎样固定依赖和 JIT 缓存
 
-这一点的有用之处在于，如果你碰到某个场景的某个模型在SGLang的版本变动下出现了性能bug或者其它的bug，你需要定位是哪个commit或者pr引入了这个bug。如果不源码编译SGLang几乎很难做这个事，然后下面是快速全流程编译的命令，基本可以保证任何commit都可以正常运行，从而让我们可以让们达到正确二分并定位的目的。
+原来二分旧版 SGLang 时，我会从源码重编 FlashInfer 和 sgl-kernel。现在先读待测 revision 自己的依赖表。例如 2026-12-04 发布的 SGLang v1.0.0 在 `python/pyproject.toml` 钉了 `torch==2.14.1` 和 `flashinfer_python[cu13]==0.7.4`；FlashInfer 同日发布的独立版本为 `v0.7.6.post1`。如果两边一起换，测到的回归可能来自任一边。[SGLang v1.0 发布说明](https://www.lmsys.org/blog/2026-12-04-sglang-v1) · [该 tag 的依赖表](https://github.com/sgl-project/sglang/blob/168f85b3a1d85935da845cef2dd7fdd777329db1/python/pyproject.toml) · [FlashInfer 发布记录](https://github.com/flashinfer-ai/flashinfer/releases/tag/v0.7.6.post1)
 
+在与目标 CUDA 匹配的容器或虚拟环境里，切到待测的 SGLang checkout，记录其 SHA。在含有 `python/pyproject.toml` 的版本，从仓库根目录用 `python -m pip install -e ./python` 指定安装目录，然后跑 `python -m pip check`。如果问题指向 FlashInfer，再单独固定它的源码 SHA、初始化该 checkout 的子模块，并在 **FlashInfer 仓库根目录** 构建。早期 SGLang 的 `sgl-kernel` 子目录和今天的源码布局有差异，构建命令以待测 commit 为准。[FlashInfer 源码构建步骤](https://github.com/flashinfer-ai/flashinfer/blob/f0f9df2bc4f0f8115cc128a6ea15891b2cd152bd/docs/installation.rst#install-from-source)
+
+在 Linux 上比较两次 JIT 冷启动，可以为每次实验单独分配 workspace。下面的命令在已安装依赖的同一 shell 中运行，打印当前解释器看到的包版本和实际缓存目录；随后从这个 shell 启动相同的复现命令。保留该目录后再跑是热缓存实验，另一次冷启动则重新执行第一行。
+
+```bash
+FLASHINFER_WORKSPACE_BASE="$(mktemp -d)" && export FLASHINFER_WORKSPACE_BASE
+python - <<'PYTHON'
+from importlib.metadata import version
+from pathlib import Path
+import os
+from flashinfer.jit import env
+
+for package in ("sglang", "torch", "flashinfer-python"):
+    print(package, version(package))
+expected = Path(os.environ["FLASHINFER_WORKSPACE_BASE"]) / ".cache" / "flashinfer"
+assert env.FLASHINFER_CACHE_DIR.resolve() == expected.resolve()
+print("FlashInfer cache:", env.FLASHINFER_CACHE_DIR)
+PYTHON
 ```
-git clone --recursive git@github.com:flashinfer-ai/flashinfer.git
-rm -rf  ~/.cache/flashinfer
-python -m pip install -v . 
 
-git clone git@github.com:sgl-project/sglang.git
-cd sglang 
-pip install -e "python[all]" 
-cd sgl-kernel && make build -j8
-pip install dist/sgl_xxx.whl --force-install
-```
-
-注意上面的`rm -rf  ~/.cache/flashinfer`这个步骤，如果bug和flashinfer存在关系，是必不可少的。
-
-基本上按照这个步骤就可以完成切换到之前任意SGLang的 commit并顺利跑起来代码了。对了开发的整体开发环境还是推荐根据个人的GPU架构拉一下SGLang的Docker环境，然后在Docker环境里面完成上述的编译。
-
+上面核对的是 FlashInfer 在 Linux 的 workspace。若装有预编译的 cubin 或架构专用的 jit-cache wheel，算子仍可能直接使用预编译内核。比较编译耗时要同时记录这些包、GPU 架构、运行参数和日志里的内核来源；比较稳态吞吐则先在各自环境完成相同的 warm-up。这样可以保留用户原有的 `~/.cache/flashinfer`，也能把一次实验所用的缓存和依赖对上。[v0.7.4 缓存路径](https://github.com/flashinfer-ai/flashinfer/blob/77039051b0be921788dc2784ec41423b558878ec/flashinfer/jit/env.py#L65-L72) · [FlashInfer 安装选项](https://docs.flashinfer.ai/installation.html)
 
 # 0x4. 结束
 
