@@ -4,9 +4,29 @@
 
 投机解码的 serving 侧大家讲得多，训练侧反而容易被低估。EAGLE3 这类方法的 acceptance length 很依赖 draft model 质量，而 draft model 的训练又牵涉 target hidden states、特殊 mask、递归 unroll 和模型适配。SpecForge 这场分享补上了这块拼图。
 
+## 复现这场分享时怎样选训练入口（2026-12-08）
+
+分享中的 `scripts/train_eagle3.py` 已从上游移除。在 12 月核对的 SpecForge `daeb05c5`，EAGLE3 的训练入口是 `specforge train --config <run.yaml>`。先选训练数据从哪里来，再选谁读取、传递这些数据。以下三份配置都以 Qwen3-8B 为 target，并复用同一份 EAGLE3 draft preset。[训练入口](https://github.com/sgl-project/SpecForge/blob/daeb05c5538010166febac668a4d0370effa4599/docs/sections/basic_usage/training.md) · [LMSYS 对训练架构演进的说明](https://www.lmsys.org/blog/2026-08-04-specforge-v0-3)
+
+| 手里的数据 | 训练时的分工 | 可直接对照的上游配置 |
+| --- | --- | --- |
+| 训练对话 JSONL（`data.train_data_path`） | online / disaggregated。先启动启用 capture 的 SGLang 和 Mooncake，再让 SpecForge producer 发送请求，consumer 训练 draft。external 示例中的服务由使用者启动。 | [在线采集](https://github.com/sgl-project/SpecForge/blob/daeb05c5538010166febac668a4d0370effa4599/examples/configs/online/disaggregated/external/qwen3-8b-eagle3.yaml) |
+| 已采集的 hidden states（`data.hidden_states_path`） | offline / local_colocated。训练作业直接读取文件，适合先验证一份已准备好的特征数据。 | [离线直读](https://github.com/sgl-project/SpecForge/blob/daeb05c5538010166febac668a4d0370effa4599/examples/configs/offline/colocated/qwen3-8b-eagle3.yaml) |
+| 同样的离线特征，需独立安排读取与训练进程 | offline / disaggregated。示例用 `shared_dir` 在 producer 和 consumer 之间传递数据，训练端要能访问配置中的共享路径。 | [离线分离](https://github.com/sgl-project/SpecForge/blob/daeb05c5538010166febac668a4d0370effa4599/examples/configs/offline/disaggregated/qwen3-8b-eagle3.yaml) |
+
+例如，从第二种开始，在这个版本的 SpecForge 仓库根目录把 YAML 里的 `data.hidden_states_path` 指向自己的特征目录，确认目标模型和输出目录后运行：
+
+```bash
+specforge train --config examples/configs/offline/colocated/qwen3-8b-eagle3.yaml
+```
+
+准备数据时也要用同一份 draft preset。Qwen3-8B 示例把 `spec_config.target_features.target_layer_ids` 设为 `[1, 17, 32]`。换 target 或换方法，应从相应 preset 解析层号，并核对采集服务报告的模型、方法和有序层号。离线采集文档中 DFlash 命令的层号属于文档里的 DFlash 示例。[Qwen3-8B EAGLE3 preset](https://github.com/sgl-project/SpecForge/blob/daeb05c5538010166febac668a4d0370effa4599/specforge/config/draft/presets/qwen3-8b-eagle3.yaml) · [特征采集与服务检查](https://github.com/sgl-project/SpecForge/blob/daeb05c5538010166febac668a4d0370effa4599/docs/sections/basic_usage/offline_capture.md)
+
+想顺着训练源码读，先看 `Eagle3Objective` 声明的 `input_ids`、`hidden_states`、`target_last_hidden_states` 和 `loss_mask`，再看 `Eagle3DraftModel` 如何使用首步 target features 和后续 recurrent hidden。三份 YAML 均用该版本的 `load_config` 在 CPU 上验证过；这里的检查范围是配置与数据接口，文章里的训练和 serving 性能数字仍沿用原分享的实验。[训练目标](https://github.com/sgl-project/SpecForge/blob/daeb05c5538010166febac668a4d0370effa4599/specforge/algorithms/objectives/protocols/eagle3.py) · [draft 模型](https://github.com/sgl-project/SpecForge/blob/daeb05c5538010166febac668a4d0370effa4599/specforge/modeling/draft/models/eagle3.py)
+
 # 0x1. 资料和代码落点
 
-对应资料和代码：
+以下路径对应分享当时的实现。12 月版的入口和源码见上节。
 
 - SpecForge 仓库：`specforge/core/eagle3.py`、`specforge/core/eagle3_adapters.py`、`specforge/modeling/draft/flex_attention.py`。
 - SpecForge 文档：`docs/basic_usage/training.md`，解释 online/offline hidden states。
