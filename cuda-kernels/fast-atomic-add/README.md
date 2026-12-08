@@ -1,13 +1,8 @@
 ## FastAtomicAdd
 
-- 硬件环境 A100 PCIE 40G
-- 脚本：
+三份程序分别测试 [half 标量原子加](atomic_add_half.cu)、[half2 两分量原子加](atomic_add_half_pack2.cu) 和 [向相邻 half 加零的快速路径](fast_atomic_add_half.cu)。在本目录执行 `make -j3`，或在没有可见 GPU 的构建机上用 `make ARCH=sm_80` 选择目标。这里的标量 `atomicAdd(__half*)` 需要计算能力 7.0 或更高；`__half2` 版本从 6.x 起可用，原子性按分量保证。可以用 `cuobjdump --list-elf bin/atomic_add_half` 核对生成的目标。[CUDA 编程指南](https://docs.nvidia.com/cuda/archive/12.6.3/cuda-c-programming-guide/index.html#atomicadd)
 
-实现的脚本是针对half数据类型做向量的内积，用到了atomicAdd，保证数据的长度以及gridsize和blocksize都是完全一致的。一共实现了3个脚本：
-
-1. https://github.com/BBuf/how-to-optim-algorithm-in-cuda/blob/master/FastAtomicAdd/atomic_add_half.cu 纯half类型的atomicAdd。
-2. https://github.com/BBuf/how-to-optim-algorithm-in-cuda/blob/master/FastAtomicAdd/atomic_add_half_pack2.cu half+pack，最终使用的是half2类型的atomicAdd。
-3. https://github.com/BBuf/how-to-optim-algorithm-in-cuda/blob/master/FastAtomicAdd/fast_atomic_add_half.cu 快速原子加，虽然没有显示的pack，但本质上也是通过对单个half补0使用上了half2的原子加。
+**怎么看程序打印的结果。** 这里让大量线程争抢同一个 FP16 累加器，输入都接近 0.1。结果增长后，FP16 相邻数的间距会超过单次增量，进一步更新可能舍入回原值。pack 示例会把线程局部和同时加到两个分量里；fast 示例给相邻分量加零。它们适合观察高冲突下的原子指令与时间。要核验内积精度，应单独计算 FP32 参考，并记录原子写入次数、累加类型和输入规模。下表来自原文的 A100 PCIe 40G。
 
 下面展示3个脚本通过ncu profile之后的性能表现：
 
