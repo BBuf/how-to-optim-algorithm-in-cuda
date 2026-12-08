@@ -1,4 +1,26 @@
 
+## 从讲座中的 V1 对照到 EPBuffer
+
+这份讲座记录的是 Normal/Low-Latency 两套接口以及 NVSHMEM 后端。2026 年 12 月核对的上游 V2.6 使用 `EPBuffer.dispatch` 和 `combine` 组织训练、prefill 与 decode，V2.5 已移除 V1 API 和 NVSHMEM 依赖。新版本把不同用途拆成 EP、PP 等 buffer；读旧图时先确认运行版本，再决定要找哪个接口。[DeepEP 发布记录与用例](https://github.com/deepseek-ai/DeepEP/blob/091d508330867de3e77c00c2c1afda14bb6e1219/README.md)
+
+在展开布局里，若每个 expert 要求 8 行对齐，三个专家实际收到 3、1、0 个 token，handle 中保存的三个结束位置可以是 3、9、16。第二个专家的第一个有效行从 8 开始。按下面的方式读取，既能拿到第三个空专家，也能避开专家之间的 padding。
+
+```python
+def align(n, a):
+    return (n + a - 1) // a * a
+
+ends = [3, 9, 16]
+cursor = 0
+valid = []
+for end in ends:
+    valid.append((cursor, end))
+    cursor = align(end, 8)
+assert valid == [(0, 3), (8, 9), (16, 16)]
+```
+
+`do_cpu_sync=True` 能取回 CPU 侧的精确数量；关闭时缓冲区按容量分配，按 handle 标出的区间派发给 grouped GEMM。同一轮 dispatch/combine 可以共享路由信息，下一轮 top-k 改变后要重新 dispatch。例子只演算 token 索引。[EPHandle 与 dispatch 源码](https://github.com/deepseek-ai/DeepEP/blob/091d508330867de3e77c00c2c1afda14bb6e1219/deep_ep/buffers/ep.py)
+
+
 ![](https://github.com/BBuf/how-to-optim-algorithm-in-cuda/releases/download/mdnice-assets-2026-08-05-3/ff7b2032-cb6b-49fb-9554-eebe12b43e20.png)
 
 这个演讲的目录，主要包含6个内容。
