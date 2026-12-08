@@ -2,6 +2,19 @@
 
 # 第20课，前缀和（Scan） 算法（上）
 
+## 用排除式扫描生成变长区间
+
+如果四个 expert 分别有 `[3, 0, 2, 0]` 个 token，依次写入一段输出缓冲时，各自的起点是 `[0, 3, 3, 5]`。排除式扫描给出起点，起点加本段长度给出终点。两个空段应分别得到 `[3,3)` 和 `[5,5)`。末尾是空段时，最后一个 offset 就等于总长度；一般情况还要加上最后一段的长度。
+
+[可运行例子](../code/scan_offsets.cu)用 CUB 对四个计数做一次 ExclusiveSum，然后逐段与 CPU 累加核对。下面的命令从仓库根目录运行。
+
+```bash
+nvcc -O3 -std=c++17 -arch=native cuda-mode/code/scan_offsets.cu -o scan_offsets
+./scan_offsets
+```
+
+第一次给 DeviceScan 传入空 workspace 指针，让库按当前 device、数据类型和规模返回临时空间需求。第二次传入分配好的空间才执行扫描，空间应保留到关联 stream 的操作完成。这个接口管理跨 CTA 的前缀传递；如果只用每个 CTA 的局部 scan，需要另外计算并加回前面 CTA 的总量。[DeviceScan 源码](https://github.com/NVIDIA/cccl/blob/25cac612fb442303807a07746243340f917c3cb9/cub/cub/device/device_scan.cuh)
+
 ## 课程笔记
 
 ![](https://github.com/BBuf/how-to-optim-algorithm-in-cuda/releases/download/mdnice-assets-2026-08-05-2/7d30f010-d21c-4b2a-b28a-5d944a415aa0.png)
