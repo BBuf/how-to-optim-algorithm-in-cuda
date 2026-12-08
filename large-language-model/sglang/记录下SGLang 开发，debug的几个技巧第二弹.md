@@ -74,31 +74,31 @@ python3 scripts/playground/replay_request_dump.py --input-file crash_dump.pkl
 
 # 0x3. 逐层 NVTX Profiling
 
-使用 `--enable-layerwise-nvtx-marker` 可以为模型的每一层自动添加 NVTX 标记，配合 Nsight Systems 进行细粒度性能分析。
+以下命令按 SGLang v1.0.0 的默认 profiler v1 窗口核对。逐层分析需要看到每次执行时的 NVTX 标记，所以同时关闭 prefill 和 decode CUDA Graph。v1.0.0 会拒绝原先的 `--disable-cuda-graph`。运行服务和控制采集的终端都要预先导出同一枚 `SGLANG_ADMIN_API_KEY`。[移除参数的迁移表](https://github.com/sgl-project/sglang/blob/168f85b3a1d85935da845cef2dd7fdd777329db1/python/sglang/srt/server_args.py#L220-L227) · [逐层采集指南](https://github.com/sgl-project/sglang/blob/168f85b3a1d85935da845cef2dd7fdd777329db1/docs/docs/developer_guide/benchmark_and_profiling.mdx)
 
-```shell
-# 启动服务器
+```bash
+# 终端一
+: "${SGLANG_ADMIN_API_KEY:?请先导出服务的管理员密钥}"
 nsys profile --trace-fork-before-exec=true \
-  --cuda-graph-trace=node \
-  --capture-range=cudaProfilerApi \
-  --capture-range-end=stop \
-  -o layerwise_profile \
+  --cuda-graph-trace=node --capture-range=cudaProfilerApi \
+  --capture-range-end=stop -o layerwise_profile \
   python -m sglang.launch_server \
-    --model-path meta-llama/Llama-3.1-8B-Instruct \
+    --model-path meta-llama/Llama-3.1-8B-Instruct --host 127.0.0.1 \
     --enable-layerwise-nvtx-marker \
-    --disable-cuda-graph
-
-# 通过 API 控制 profiling
-curl -X POST http://127.0.0.1:30000/start_profile \
-  -H "Content-Type: application/json" \
-  -d '{
-    "start_step": 3,
-    "num_steps": 10,
-    "activities": ["CUDA_PROFILER"]
-  }'
+    --disable-decode-cuda-graph --disable-prefill-cuda-graph
 ```
 
-习惯使用Nsight Systems的小伙伴可以试试这个方法，有一定帮助。
+```bash
+# 终端二，模型预热后启动采集窗口
+: "${SGLANG_ADMIN_API_KEY:?请先导出同一枚管理员密钥}"
+curl --fail-with-body -X POST http://127.0.0.1:30000/start_profile \
+  -H @- -H 'Content-Type: application/json' \
+  -d '{"num_steps":10,"activities":["CUDA_PROFILER"]}' <<PROFILE_HEADERS
+Authorization: Bearer ${SGLANG_ADMIN_API_KEY}
+PROFILE_HEADERS
+```
+
+在另一个终端持续发送推理请求，让 scheduler 完成窗口所需的 forward。模型空闲时，只发控制请求无法凑满步数。Nsight Systems 的结果由 `-o` 写到启动服务的目录；前一篇讲的 Torch Chrome JSON 则由 worker 写入 profiler 输出目录。若控制请求返回 403，核对服务启动时的 admin key 配置；401 则核对请求携带的 bearer。推理用的 serving key 和 profiler 用的 admin key 各有用途。[路由权限表](https://github.com/sgl-project/sglang/blob/168f85b3a1d85935da845cef2dd7fdd777329db1/python/sglang/srt/utils/auth_levels.json) · [调度器的采集窗口](https://github.com/sgl-project/sglang/blob/168f85b3a1d85935da845cef2dd7fdd777329db1/python/sglang/srt/managers/scheduler_components/profiler_manager.py)
 
 # 0x4. Decode设置固定batch_size之后的性能
 

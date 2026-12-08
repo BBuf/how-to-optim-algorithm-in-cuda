@@ -8,15 +8,27 @@
 
 这是以前看Profile比较头疼的问题，下面分享下前因后果以及来自SGLang Tom神的解决方法。
 
-以gpt-oss-120b为例，我们可以用下面的命令生成一个Torch Profiler文件，TensorRT-LLM也有类似的方式。
+原图用的是 GPT-OSS-120B 的 TP8 profile。按 2026-12-04 发布的 SGLang v1.0.0 复现时，在服务端和发请求的终端中都预先导出同一枚 `SGLANG_ADMIN_API_KEY`。benchmark 会用它调用 `/start_profile` 和 `/stop_profile`。下面沿用原来的请求形状，让服务选择该机器支持的 attention 后端；对比旧图时同时记录实际后端。[v1.0 profiler 指南](https://github.com/sgl-project/sglang/blob/168f85b3a1d85935da845cef2dd7fdd777329db1/docs/docs/developer_guide/benchmark_and_profiling.mdx)
 
-```shell
-python3 -m sglang.launch_server --model openai/gpt-oss-120b --tp 8 --port 30000 --attention-backend trtllm_mha
-
- python3 -m sglang.bench_serving --model openai/gpt-oss-120b --dataset-name random --backend sglang-oai --random-range-ratio 1 --random-input-len 1200 --random-output-len 20 --max-concurrency 1 --num-prompts 5 --profile --port 30000
+```bash
+# 终端一，启动服务
+: "${SGLANG_ADMIN_API_KEY:?请先导出服务的管理员密钥}"
+python -m sglang.launch_server --model-path openai/gpt-oss-120b \
+  --tp-size 8 --host 127.0.0.1 --port 30000
 ```
 
-这样我们在/tmp就可以看到类似下面的profiler文件了。
+```bash
+# 终端二，服务就绪后发同一组 benchmark 请求
+: "${SGLANG_ADMIN_API_KEY:?请先导出同一枚管理员密钥}"
+trace_dir="$(mktemp -d)"
+python -m sglang.benchmark.serving --model openai/gpt-oss-120b \
+  --dataset-name random --backend sglang-oai --random-range-ratio 1 \
+  --random-input-len 1200 --random-output-len 20 --max-concurrency 1 \
+  --num-prompts 5 --profile --profile-output-dir "$trace_dir" \
+  --host 127.0.0.1 --port 30000
+```
+
+客户端会在 `$trace_dir` 下追加时间戳子目录，可用 `find "$trace_dir" -type f` 找到各 rank 写出的 trace。这里两个终端共享文件系统；跨容器时需要将输出目录挂到服务端也能写入的路径。下面是原实验在默认目录中的截图。[benchmark 客户端](https://github.com/sgl-project/sglang/blob/168f85b3a1d85935da845cef2dd7fdd777329db1/python/sglang/benchmark/serving.py)
 
 ![](https://github.com/BBuf/how-to-optim-algorithm-in-cuda/releases/download/mdnice-assets-2026-08-05-3/ad531656-b4b5-4d38-a37c-5538b197741d.png)
 
