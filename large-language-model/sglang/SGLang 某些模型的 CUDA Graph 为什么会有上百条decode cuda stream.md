@@ -10,7 +10,7 @@
 
 这份 trace 来自 PR #39370 的 `f0f2d12b5e`：4×GB300、TP4 / EP1、DSpark、BS=1、随机 4K 输入 / 1K 输出、模拟 acceptance length 5.5。后面处理 profiler 的几张图也用这份文件。
 
-模型用了多 stream，并且在 CUDA Graph 中反复 fork、join，就可能碰到这种情况，具体还得看代码和运行环境。有的 layer 会多出好几条 stream。PR #39420(https://github.com/sgl-project/sglang/pull/39420) 正好在修 V4.1 的这个问题。
+模型用了多 stream，并且在 CUDA Graph 中反复 fork、join，就可能碰到这种情况，具体还得看代码和运行环境。有的 layer 会多出好几条 stream。这一改动已于 2026-09-14 合入 SGLang 的 `dsv4.1` 分支。原 PR 记录了它在 TP0、BS=1、64K 上下文的实验，本文截图则来自上一段列出的 4K 输入。复现时要记下代码版本和输入长度。[SGLang #39420](https://github.com/sgl-project/sglang/pull/39420)
 
 ## 0x1 为什么 capture 时没那么多 stream，replay 却爆炸了？
 
@@ -59,3 +59,30 @@ L0 要查源码确认，光看 kernel 数量能被 40 整除还不够。换了�
 选中的 C2 kernel 被排到了 lane 2，`args.stream` 还是 1736。它虽然在 L13 的标记下面，查代码和 C2 source layer 的顺序后，对应的却是 L14 的 compressor，因为它在 L14 的 Q-store 之前就跑了。
 
 脚本从 Q-store 开始画 L14，所以前面的 compressor 落到了 L13 那段里。layer id 用来找位置很方便，真要统计完整的 layer latency，还得把 anchor 前后的 kernel 对照代码查清楚。
+
+## PyTorch 2.15 导出后，怎样数执行 kernel 的 stream？
+
+上面那份 trace 由 layer-track 移动显示行，保留了 `args.stream`。PyTorch 2.15 自己也可以在导出时给 CUDA Graph 分行。使用 `export_chrome_trace(..., cuda_graph_annotations=annotations, graph_lanes="all")` 时，带 graph node ID 的事件可以移到注解指定的 lane，未指定 lane 的 graph node 会使用默认值（通常是 7）。发生移动时，exporter 同时改写 `tid` 和 `args.stream`，并把 Kineto 记录的 stream 写入 `args.original_stream`。默认的 `graph_lanes="none"` 则保留原布局。[PyTorch 教程](https://docs.pytorch.org/tutorials/advanced/cuda_graph_annotations_tutorial.html) · [2.15 exporter 源码](https://github.com/pytorch/pytorch/blob/31a77fc9c0a7c6fff15a1ff58c743f53b1a9d457/torch/profiler/_chrome_trace_export.py#L366-L398)
+
+例如，下面这段代码从已读入的 Chrome trace 中，按设备分别数执行过 kernel 的 stream。用 `dict.get` 的缺省参数保留合法的 stream 0。缺少两个字段的事件单列，方便检查采集格式。
+
+```python
+from collections import defaultdict
+
+def kernel_streams(trace):
+    events = trace["traceEvents"] if isinstance(trace, dict) else trace
+    streams = defaultdict(set)
+    missing = 0
+    for event in events:
+        if event.get("cat") != "kernel" or event.get("ph") != "X" or event.get("dur", 0) <= 0:
+            continue
+        args = event.get("args") or {}
+        stream = args.get("original_stream", args.get("stream"))
+        if stream is None:
+            missing += 1
+        else:
+            streams[event["pid"]].add(stream)
+    return dict(streams), missing
+```
+
+用 2.15.0 的 exporter 在 CPU 上送入三条受控记录，原 stream 分别为 0、17、7。前两条时间相交，把它们都标到 lane 7 后，三条的 `tid` 都成了 7，上面的函数仍能还原三个 ID，两种导出模式下的事件起点和时长完全一致。再用同一函数读取一份实际的 B300 / Qwen4 TP0 decode 原始 trace，2,454 个 kernel 分布在 13、21、29 三条 stream 上。这个例子也说明图里行数和时间上的重叠应分别读取；计算 overlap 还要比较同设备上事件的起止时间。
