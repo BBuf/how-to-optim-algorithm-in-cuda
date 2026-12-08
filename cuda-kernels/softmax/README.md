@@ -14,62 +14,17 @@ OneFlow 的 softmax 实现被独立到了一个头文件中方便广大开发者
 
 #### 0x2.1 环境准备
 
-我这里也直接将其搬过来使用并更详细的了解了其中的原理最后测试下性能，需要注意的是oneflow版本的softmax实现依赖了nvidia cub的block reduce，因为要在外面单独运行这个实现需要手动编译下 cub 才可以。接下来展示一下 cub 的完全编译流程：
+本例的 `oneflow_softmax.cu` 通过 `<cub/cub.cuh>` 使用 `cub::BlockReduce`。CUB 属于 NVIDIA CCCL，是模板头文件库。安装含开发头文件和 `nvcc` 的 CUDA Toolkit 后，可以直接在本目录编译两份示例：
 
-1. 构建trust
-
-```shell
-# Clone Thrust and CUB from Github. CUB is located in Thrust's
-# `dependencies/cub` submodule.
-git clone --recursive https://github.com/NVIDIA/thrust.git
-cd thrust
- 
-# Create build directory:
-mkdir build
-cd build
- 
-# Configure -- use one of the following:
-cmake -DTHRUST_INCLUDE_CUB_CMAKE=ON ..   # Command line interface.
- 
- 
-# Build:
-#cmake --build . -j <num jobs>   # invokes make (or ninja, etc)
-make -j16
- 
-# Run tests and examples:
-ctest
+```sh
+nvcc --version
+make -j2
+ls bin/oneflow_softmax bin/faster_transformer_softmax
 ```
 
-注意如果 cmake 时出现 `  Failed to detect a default CUDA architecture.` 错误，需要我们自己手动指定一下自己的 nvcc 编译器以及 GPU 架构，也就是在 thrust 的顶层 `CMakeLists.txt` 加入：
+默认用可见 GPU 的原生架构。无 GPU 的编译机或跨架构构建应显式指定目标，例如 `make ARCH=sm_80 NVCC=/usr/local/cuda/bin/nvcc`。如果更换目标架构，请用 `make -B ARCH=sm_80` 重新生成二进制。产物在 `bin/`；上文性能图对应作者当时的硬件、软件和输入。
 
-```
-set(CMAKE_CUDA_ARCHITECTURES 80) # 80对应修改为你自己的 GPU 架构
-set(CMAKE_CUDA_COMPILER "/usr/local/cuda/bin/nvcc")
-```
-
-2. 构建 cub
-
-构建完 thrust 之后我们才可以构建cub。按照上述构建 thrust 的流程走完之后在 `thrust/dependencies` 这个文件夹下会有 cub 文件夹，我们需要进到这个文件夹里面执行：
-
-```shell
-$ mkdir build
-$ cd build
-$ cmake ..
-$ make -j16
-```
-
-注意如果这里 cmake 时出现 `  Failed to detect a default CUDA architecture.` 错误，需要我们自己手动指定一下自己的 nvcc 编译器以及 GPU 架构，也就是在 `thrust/dependencies/CMakeLists.txt` 的顶层加入：
-
-```
-set(CMAKE_CUDA_ARCHITECTURES 80) # 80对应修改为你自己的 GPU 架构
-set(CMAKE_CUDA_COMPILER "/usr/local/cuda/bin/nvcc")
-```
-
-最后在编译 `oneflow_softmax.cu` 这个源文件时我们需要额外指定一下 cub 的头文件路径：
-
-```shell
-/usr/local/cuda/bin/nvcc -arch=sm_80 -o bin/oneflow_softmax oneflow_softmax.cu -I/home/xxx/thrust/dependencies/cub/build/headers
-```
+CUDA 13 将 CUB、Thrust、libcu++ 的头文件安装到 Toolkit 的 `include/cccl/`，并要求 C++17 或更新的语言标准。使用 Toolkit 自带的 `nvcc` 时保留源码的 `#include <cub/cub.cuh>`。若使用自行安装的 CCCL，向 `CPPFLAGS` 传入包含 `cub/`、`thrust/`、`cuda/` 的对应 include 根目录。先检查所用 `nvcc` 和头文件是否属于同一套 Toolkit。旧教程中单独配置 Thrust 再构建其 CUB 子模块的步骤已不适用于当前发行包。参见 [NVIDIA CUDA 13 的 CCCL 迁移说明](https://developer.nvidia.com/blog/whats-new-and-important-in-cuda-toolkit-13-0/)。
 
 #### 0x2.2 优化解读
 
