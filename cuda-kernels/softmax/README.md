@@ -32,7 +32,9 @@ CUDA 13 将 CUB、Thrust、libcu++ 的头文件安装到 Toolkit 的 `include/cc
 
 ![](https://user-images.githubusercontent.com/35585791/219940288-0691fb60-befd-4f73-9667-0288561cd4a7.png)
 
-oneflow cuda kernel实现中最复杂的就是第一种实现（一个 warp 处理一行或者两行），为了方便感兴趣的读者理解，我为这部分实现添加了详细的注释：https://github.com/BBuf/how-to-optim-algorithm-in-cuda/blob/master/softmax/oneflow_softmax.cu#L12-L540 。由于篇幅太长可以自行查看，欢迎交流。
+在 [SoftmaxWarpImpl 的代码](oneflow_softmax.cu) 中，`buf[row_id][col]`、`thread_max`、`warp_max` 属于单个线程。一次行规约先在各 lane 内求局部 max，再用 `__shfl_xor_sync` 在宽度为 `thread_group_width` 的组内交换值；求指数和时重复同一过程。两个线程即使索引相同也不会访问同一个 `buf`。编译器可以把线程私有数组的元素放入寄存器，在需要时也可能产生 local memory 访问。
+
+要观察这一区别，可以在本目录执行 `make -B 'NVCCFLAGS=-O3 -std=c++17 --resource-usage'`，分开查看各个模板实例的寄存器、stack 和 spill 报告。作为对照，`SoftmaxBlockSMemImpl` 明确声明了 `extern __shared__ ... shared_buf[]`，launch 的第三个配置参数为整行申请动态 shared memory；仅看 ptxas 的静态 shared memory 字节数会漏掉这部分。[CUDA warp shuffle 语义](https://developer.nvidia.com/blog/using-cuda-warp-level-primitives/)。
 
 ------------------分割线-----------------
 
