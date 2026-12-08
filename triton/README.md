@@ -28,6 +28,10 @@ apex
 | `flash_attention_v2_in_pytorch.py` | Flash Attention V2 PyTorch 实现 |
 | `flash_attention_v2_in_triton.py` | Flash Attention V2 Triton 实现 |
 
+### 对照 FlashAttention 的两种分块顺序
+
+两个纯 PyTorch 脚本只依赖 `torch`，直接运行各自文件即可校验。输入取 19 个 query、31 个 key，各用 7 行、11 列的 tile，最后两个轴都有短块。v1 先遍历 K/V，读回已归一化的输出，再按新分母更新。v2 先固定 Q 块，在内部循环累积未归一化的分子，最后只除一次。两者实现的参考式都是 `softmax(Q @ K.T) @ V`。用 PyTorch SDPA 作参考时需显式给 `scale=1.0` 才对应这里的未缩放分数。[FlashAttention-2 论文](https://arxiv.org/abs/2307.08691)
+
 ## meetup/
 
 Triton 中国生态 Meetup 历期 slides，视频回放参见各 README 中的链接。

@@ -1,11 +1,5 @@
 import torch
 
-N, d = 1024, 64  # 更新N和d的值
-
-Q_mat = torch.rand((N, d))
-K_mat = torch.rand((N, d))
-V_mat = torch.rand((N, d))
-
 def standard_softmax_attention(Q, K, V):
     """
     执行标准的PyTorch softmax和attention计算。
@@ -18,17 +12,25 @@ def flash_attention_v2(Q, K, V, B_r=64, B_c=768):
     """
     使用分块计算和在线softmax校正执行flash attention v2算法。
     """
-    O = torch.zeros((N, d))  # 初始化O为(N, d)的形状，实际上对应伪代码第5行的O初始化
-    l = torch.zeros((N, 1))  # 初始化l为(N)的形状，实际上对应伪代码第5行的l初始化
-    m = torch.full((N, 1), -torch.inf)  # 存储每个block的最大值，初始化为负无穷大，对应伪代码的第5行
+    if Q.ndim != 2 or K.ndim != 2 or V.ndim != 2:
+        raise ValueError("Q, K and V must be matrices")
+    rows, depth = Q.shape
+    keys, key_depth = K.shape
+    if keys == 0 or keys != V.shape[0] or depth != key_depth:
+        raise ValueError("incompatible Q, K and V shapes or empty key set")
+    if B_r <= 0 or B_c <= 0:
+        raise ValueError("tile sizes must be positive")
+    O = Q.new_zeros((rows, V.shape[1]))
+    l = Q.new_zeros((rows, 1))
+    m = Q.new_full((rows, 1), -torch.inf)
 
     # 对应伪代码的第3行，for 1<=i<T_r，注意这里是把Q分成了Tr=[N/B_r]块，每一块的大小是[B_r, d]这么大
     # 所以在python实现的时候就直接通过一个步长为B_r的循环来处理
-    for i in range(0, N, B_r):
+    for i in range(0, rows, B_r):
         Qi = Q[i:i+B_r, :]
         # 对应伪代码的第 6 行，for 1<=j<=T_c，注意这里是把K, V分成了T_c=[N/B_c]块，每一块的大小是[B_c, d]这么大
         # 所以在python实现的时候就直接通过一个步长为B_c的循环来处理 
-        for j in range(0, N, B_c):  # 内循环遍历Q的块
+        for j in range(0, keys, B_c):  # 遍历 K、V 块
             Kj = K[j:j+B_c, :]
             Vj = V[j:j+B_c, :]
 
@@ -47,11 +49,12 @@ def flash_attention_v2(Q, K, V, B_r=64, B_c=768):
     O = O / l  # 对应伪代码第12行，根据softmax的分母校正输出
     return O
 
-# 执行flash attention v2计算
-flash_attention_v2_output = flash_attention_v2(Q_mat, K_mat, V_mat)
 
-# 执行标准的PyTorch softmax和attention计算
-_, expected_attention = standard_softmax_attention(Q_mat, K_mat, V_mat)
-
-# 断言flash attention计算的结果与标准计算结果是否接近
-assert torch.allclose(flash_attention_v2_output, expected_attention), "Error in flash attention calculation"
+if __name__ == "__main__":
+    torch.manual_seed(0)
+    Q = torch.randn(19, 8)
+    K = torch.randn(31, 8)
+    V = torch.randn(31, 5)
+    _, expected = standard_softmax_attention(Q, K, V)
+    actual = flash_attention_v2(Q, K, V, B_r=7, B_c=11)
+    torch.testing.assert_close(actual, expected)
