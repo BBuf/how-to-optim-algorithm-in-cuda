@@ -238,7 +238,7 @@ enum class Algorithm {
 // algorithm代表使用的算法，可选项有Algorithm::kSoftmax或Algorithm::kLogSoftmax。
 
 // CUDA Kernel执行的主体循环逻辑如下，首先根据 num_cols信息算出每个线程要处理的cols_per_thread，
-// 每个线程分配`rows_per_access * cols_per_thread`大小的寄存器，将输入x读到寄存器中，后续计算均从寄存器中读取。
+// 每个线程缓存 rows_per_access * cols_per_thread 个值；编译器决定寄存器分配，寄存器不足时可能 spill 到 local memory。
 template<typename LOAD, typename STORE, typename ComputeType, int pack_size, int cols_per_thread,
          int thread_group_width, int rows_per_access, bool padding, Algorithm algorithm>
 __global__ void SoftmaxWarpImpl(LOAD load, STORE store, const int64_t rows, const int64_t cols) {
@@ -251,7 +251,7 @@ __global__ void SoftmaxWarpImpl(LOAD load, STORE store, const int64_t rows, cons
   constexpr int num_packs = cols_per_thread / pack_size;
   // 需要保证 cols <= 每个线程处理的元素个数 * 处理元素的线程组的宽度 ，因为这个地方是每个 Warp 处理一行或两行元素
   assert(cols <= cols_per_thread  * thread_group_width);
-  // 开一块共享内存，行数为每个线程组一次处理的行数，列数为每个线程处理的元素个数
+  // 线程私有数组；每行保存本 lane 负责的列，并非整个线程组的一行。
   ComputeType buf[rows_per_access][cols_per_thread];
 
   // int grid_dim_x;
@@ -271,13 +271,13 @@ __global__ void SoftmaxWarpImpl(LOAD load, STORE store, const int64_t rows, cons
   const int64_t step = num_global_thread_group * rows_per_access;
   // for 循环的开始为 row = 全局的线程组id * 每个线程组一次处理的行数，结束为总行数
   for (int64_t row = global_thread_group_id * rows_per_access; row < rows; row += step) {
-    // 开辟一块共享内存记录当前线程组处理的每一行的最大值
+    // 每个 lane 保存自己负责的列的最大值。
     ComputeType thread_max[rows_per_access];
 #pragma unroll
     for (int row_id = 0; row_id < rows_per_access; ++row_id) {
       // 把 thread_max[row_id] 初始化为 -inf
       thread_max[row_id] = -Inf<ComputeType>();
-      // 获取第 row_id 行的共享内存数据
+      // 指向本 lane 的第 row_id 行缓冲区。
       ComputeType* row_buf = buf[row_id];
 #pragma unroll
       for (int pack_id = 0; pack_id < num_packs; ++pack_id) {
@@ -296,13 +296,13 @@ __global__ void SoftmaxWarpImpl(LOAD load, STORE store, const int64_t rows, cons
         }
       }
     }
-    // 开辟一块共享内存记录属于同一个warp的线程组的每一行的最大值，也就是需要进行一次warpReduce max
+    // shuffle 规约后每个参与 lane 都持有同一个组内最大值。
     ComputeType warp_max[rows_per_access];
 #pragma unroll
     for (int row_id = 0; row_id < rows_per_access; ++row_id) {
       warp_max[row_id] = WarpAllReduce<MaxOp, ComputeType, thread_group_width>(thread_max[row_id]);
     }
-    // 开辟一块共享内存记录当前线程组处理的每一行的sum
+    // 每个 lane 分别累加其负责的指数项。
     ComputeType thread_sum[rows_per_access];
 #pragma unroll
     for (int row_id = 0; row_id < rows_per_access; ++row_id) {
@@ -321,7 +321,7 @@ __global__ void SoftmaxWarpImpl(LOAD load, STORE store, const int64_t rows, cons
         }
       }
     }
-    // 开辟一块共享内存记录属于同一个warp的线程组的每一行的sum (注意这里考虑了指数运算的安全性，
+    // 通过 shuffle 得到组内指数和；各 lane 保存自己的结果副本 (注意这里考虑了指数运算的安全性，
     // 实际上求的是sum{exp(x_i-max{x_i})})，也就是需要进行一次warpReduce sum
     ComputeType warp_sum[rows_per_access];
 #pragma unroll
