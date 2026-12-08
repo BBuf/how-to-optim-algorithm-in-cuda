@@ -4,9 +4,9 @@ def standard_softmax_attention(Q, K, V):
     """
     执行标准的PyTorch softmax和attention计算。
     """
-    expected_softmax = torch.softmax(Q @ K.T, dim=1)
-    expected_attention = expected_softmax @ V
-    return expected_softmax, expected_attention
+    dtype = torch.float32 if Q.dtype in (torch.float16, torch.bfloat16) else Q.dtype
+    weights = torch.softmax(Q.to(dtype) @ K.to(dtype).T, dim=1)
+    return weights.to(Q.dtype), (weights @ V.to(dtype)).to(Q.dtype)
 
 def flash_attention_v2(Q, K, V, B_r=64, B_c=768):
     """
