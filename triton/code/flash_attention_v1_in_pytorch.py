@@ -20,9 +20,12 @@ def flash_attention(Q, K, V, B_r=64, B_c=768):
         raise ValueError("incompatible Q, K and V shapes or empty key set")
     if B_r <= 0 or B_c <= 0:
         raise ValueError("tile sizes must be positive")
-    O = Q.new_zeros((rows, V.shape[1]))
-    l = Q.new_zeros((rows, 1))
-    m = Q.new_full((rows, 1), -torch.inf)
+    if not (Q.dtype == K.dtype == V.dtype and Q.device == K.device == V.device):
+        raise ValueError("Q, K and V must share a dtype and device")
+    acc_dtype = torch.float32 if Q.dtype in (torch.float16, torch.bfloat16) else Q.dtype
+    O = Q.new_zeros((rows, V.shape[1]), dtype=acc_dtype)
+    l = Q.new_zeros((rows, 1), dtype=acc_dtype)
+    m = Q.new_full((rows, 1), -torch.inf, dtype=acc_dtype)
 
     # 对应伪代码的第5行，for 1<=j<=T_c，注意这里是把K, V分成了T_c=[N/B_c]块，每一块的大小是[B_c, d]这么大
     # 所以在python实现的时候就直接通过一个步长为B_c的循环来处理
@@ -31,8 +34,8 @@ def flash_attention(Q, K, V, B_r=64, B_c=768):
         # 但是这里是单纯的 python 实现，我们不可能真的把这一块内存从HBM上放到SRAM上
         # 这里只是一个伪代码的逻辑说明，可以假装它做到了，因为在Triton里面真的可以在Python层做到。
         j_end = j + B_c
-        Kj = K[j:j_end, :]
-        Vj = V[j:j_end, :]
+        Kj = K[j:j_end, :].to(acc_dtype)
+        Vj = V[j:j_end, :].to(acc_dtype)
 
         # 对应伪代码的第7行，for 1<=i<T_r，注意这里是把Q分成了Tr=[N/B_r]块，每一块的大小是[B_r, d]这么大
         # 所以在python实现的时候就直接通过一个步长为B_r的循环来处理
@@ -41,7 +44,7 @@ def flash_attention(Q, K, V, B_r=64, B_c=768):
             mi = m[i:i_end, :]
             li = l[i:i_end, :]
             Oi = O[i:i_end, :]
-            Qi = Q[i:i_end, :]
+            Qi = Q[i:i_end, :].to(acc_dtype)
 
             # 对应伪代码的第9行：on chip, compute Sij，Sij的形状是[B_r, B_c]
             Sij = Qi @ Kj.T
@@ -64,7 +67,7 @@ def flash_attention(Q, K, V, B_r=64, B_c=768):
             l[i:i_end, :] = li_new
             O[i:i_end, :] = O_i
 
-    return O
+    return O.to(Q.dtype)
 
 
 if __name__ == "__main__":
