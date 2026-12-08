@@ -669,6 +669,29 @@ I'm processing item 1
 
 在右侧，注意前 9 个处理的块是我们想要的 `3x3` 网格！我们在一列中处理 3 个块。然后前进一列，再次处理 3 个块，如此循环。橙色线显示了前进的位置。这个操作称为 **"swizzling"**。
 
+### 一个短尾组怎样覆盖输出矩阵
+
+一个 program 的 `BLOCK_SIZE_M/N/K` 决定它加载哪两个操作数子矩阵以及累加多少个输出；将线性的 program ID 分组决定不同 program 领取哪些输出 tile。分组后相邻 ID 可以复用相同的 B 列块，A/B 的形状、行跨度和同一个 program 内的 K 循环均保持原有定义。调度器仍然决定 CTA 何时真正运行，L2 命中情况需要测量。
+
+用 5 行、4 列输出 tile 和 3 行一组的例子可以看到边界。前 12 个 ID 覆盖前三行，余下 8 个只覆盖两行。若最后一组仍然除以 3，会生成不存在的第六行。下面的 Python 函数逐个列出教程 kernel 选择的坐标。
+
+```python
+def grouped_tiles(rows, cols, group):
+    for pid in range(rows * cols):
+        group_id, local = divmod(pid, group * cols)
+        first = group_id * group
+        height = min(group, rows - first)
+        col, row = divmod(local, height)
+        yield (first + row, col)
+
+tiles = list(grouped_tiles(5, 4, 3))
+assert tiles[:4] == [(0, 0), (1, 0), (2, 0), (0, 1)]
+assert tiles[12:16] == [(3, 0), (4, 0), (3, 1), (4, 1)]
+assert len(set(tiles)) == 5 * 4
+```
+
+枚举得到的是 tile 的逻辑对应关系。可继续对照[上游实现的 pid 计算](https://github.com/triton-lang/triton/blob/3c2e327b69c78fa74eaa3b8c9ee8b4da84057053/python/tutorials/03-matrix-multiplication.py#L258-L270)和本文后面的 shared-memory 分块示意。
+
 顺便说一下，你可以当然改变数字 3。它被称为 `group_size`。
 
 你不需要自己编写 swizzling，因为 Triton 提供了一个 `triton.language.swizzle2d` 函数。
