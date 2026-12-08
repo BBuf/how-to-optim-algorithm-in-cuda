@@ -179,6 +179,35 @@ PTX区分大小写，并对关键字使用小写。
 
 每个PTX模块必须以.version指令开始，指定PTX语言版本，然后是`.target`指令，指定假定的目标架构。有关这些指令的更多信息，请参阅PTX模块指令 (这个文档的第11章)。
 
+### 在 Blackwell 上读 `.version`、`.target` 和 fatbinary
+
+原文跟读 PTX ISA 8.5。到了 Blackwell，看到 kernel 名或显卡名还不能确定编译物能在哪些设备上运行。`.version` 是汇编器需要理解的 PTX ISA 版本，`.target` 约束这段 PTX 可使用的硬件特性。以 CC 10.0 为例，可以在下面三种目标之间做区分。
+
+| PTX 目标 | 读编译选项时要检查的兼容范围 |
+| --- | --- |
+| `sm_100` | 通用 PTX，可由兼容驱动为满足要求的后续 GPU 做 JIT。驱动还须支持该 PTX ISA 版本。 |
+| `sm_100f` | family-specific 特性，只能面向支持它的同一家族成员，不能据此前推到下一个家族。 |
+| `sm_100a` | architecture-specific 特性，要求对应的架构，发布给不同架构时要另外提供合适的实现。 |
+
+检查现有程序时，先运行 `cuobjdump --list-elf` 看内含哪些 cubin，再用 `--list-ptx` 看有没有留 PTX。下面是一个无需启动 kernel 的复现实验，在有 CUDA Toolkit 的临时目录中运行。
+
+```bash
+cat > stamp.cu <<'CU'
+extern "C" __global__ void stamp(int *out) {
+    if (threadIdx.x == 0) out[blockIdx.x] = __CUDA_ARCH__;
+}
+CU
+nvcc --fatbin -gencode arch=compute_100,code=sm_100 \
+    -gencode arch=compute_100,code=compute_100 -o stamp.fatbin stamp.cu
+cuobjdump --list-elf stamp.fatbin
+cuobjdump --list-ptx stamp.fatbin
+cuobjdump --dump-ptx stamp.fatbin | grep -E '^\.(version|target)'
+```
+
+2026-12-08 用 `nvcc V13.0.88` 实测，两次列表分别有一个 `sm_100.cubin` 和一个 PTX 成员。PTX 的头两项是 `.version 9.0` 和 `.target sm_100`。把同一源码分别用 `nvcc -ptx -arch=compute_100f`、`-arch=compute_100a` 编译，ISA 版本相同，目标变为 `sm_100f`、`sm_100a`。把后一份 PTX 交给 `ptxas -arch=sm_90` 会被拒绝。由此可分别检查“发布包里装了什么”和“工具链接受哪个目标”。驱动 JIT、实际指令选择和运行速度需要另外验证。
+
+NVIDIA 的技术博客解释了 `f` 和 `a` 两种特性集的来历，读其他版本的工具链时应核对对应手册的目标表。[Blackwell family-specific targets](https://developer.nvidia.com/blog/nvidia-blackwell-and-nvidia-cuda-12-9-introduce-family-specific-architecture-features/) · [PTX target directive](https://docs.nvidia.com/cuda/archive/13.4.3/parallel-thread-execution/index.html#ptx-module-directives-target) · [cuobjdump](https://docs.nvidia.com/cuda/archive/13.4.3/cuda-binary-utilities/index.html#cuobjdump)
+
 ## 4.2. 注释
 
 PTX中的注释遵循C/C++语法，使用非嵌套的/*和*/用于可能跨越多行的注释，使用//开始一个延伸到下一个换行符的注释，换行符终止当前行。注释不能出现在字符常量、字符串字面量或其他注释内。
