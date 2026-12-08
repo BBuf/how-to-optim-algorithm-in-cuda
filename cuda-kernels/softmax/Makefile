@@ -1,4 +1,14 @@
-all:
-	/usr/local/cuda/bin/nvcc -arch=sm_80 -o bin/oneflow_softmax oneflow_softmax.cu -I/home/zhangxiaoyu/thrust/dependencies/cub/build/headers
-	/usr/local/cuda/bin/nvcc -arch=sm_80 -o bin/faster_transformer_softmax faster_transformer_softmax.cu
-	
+NVCC ?= nvcc
+ARCH ?= native
+NVCCFLAGS ?= -O3 -std=c++17
+
+PROGRAMS := bin/oneflow_softmax bin/faster_transformer_softmax
+
+.PHONY: all
+all: $(PROGRAMS)
+
+bin/%: %.cu | bin
+	$(NVCC) $(CPPFLAGS) $(NVCCFLAGS) -arch=$(ARCH) $< -o $@
+
+bin:
+	mkdir -p $@
