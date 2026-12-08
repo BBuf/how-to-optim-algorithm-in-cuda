@@ -73,4 +73,22 @@ ptxas info    : Used 22 registers, 332 bytes cmem[0], 48 bytes cmem[2]
 - CUDA Occupancy Calculator(https://docs.nvidia.com/cuda/archive/11.6.2/cuda-occupancy-calculator/index.html)
 - CUDA Best Practices Guide - Calculating Occupancy(https://docs.nvidia.com/cuda/archive/11.6.2/cuda-c-best-practices-guide/index.html#calculating-occupancy)
 
+## 编者实测：同一个 kernel 如何得到不同驻留上限
 
+[这个查询程序](../code/occupancy_resources.cu)对同一份编译产物测试四种 launch 配置。它把每个 block 预留的动态 shared memory 字节数传给 `cudaOccupancyMaxActiveBlocksPerMultiprocessor`，再按每个 block 的 warp 数计算一个 SM 可以容纳的 warp 数。仓库根目录下运行以下命令。
+
+```bash
+nvcc -O3 -std=c++17 -arch=native cuda-mode/code/occupancy_resources.cu -o occupancy_resources
+./occupancy_resources
+```
+
+在 GB300、CUDA 13.0.88 上，这个 kernel 对应的查询结果如下。
+
+| 每 block 线程 | 动态 shared / block | 活跃 block 上限 / SM | 活跃 warp 上限 / 最大 warp |
+|---:|---:|---:|---:|
+| 128 | 1 KiB | 16 | 64/64 |
+| 128 | 32 KiB | 6 | 24/64 |
+| 256 | 1 KiB | 8 | 64/64 |
+| 256 | 32 KiB | 6 | 48/64 |
+
+同样预留 32 KiB 时，两行都只能驻留 6 个 block，但 256 线程的 block 带来两倍 warp。Runtime 根据函数资源和硬件约束计算可驻留上限，实际工作量、网格大小和运行时间没有传入查询。要知道某次执行达到了多少 occupancy，还需读取该次 kernel 的 profiler 数据。[NVIDIA Occupancy API 说明](https://developer.nvidia.com/blog/cuda-pro-tip-occupancy-api-simplifies-launch-configuration/)
