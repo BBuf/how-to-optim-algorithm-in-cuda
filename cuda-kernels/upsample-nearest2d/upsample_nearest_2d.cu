@@ -5,7 +5,9 @@
 #include <iostream>
 #include <cuda_fp16.h>
 using namespace std;
-#define N 32*1024*1024
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
 #define kBlockSize 256
 
 // CUDA: grid stride looping
@@ -62,24 +64,51 @@ __global__ void UpsampleNearest2D2XBackward(const int32_t in_elem_cnt, const T* 
   }
 }
 
-int main(){
-    float *input_host = (float*)malloc(N*sizeof(float));
-    float *input_device;
-    cudaMalloc((void **)&input_device, N*sizeof(float));
-    for (int i = 0; i < N; i++) input_host[i] = 1.0;
-    cudaMemcpy(input_device, input_host, N*sizeof(float), cudaMemcpyHostToDevice);
+static void check(cudaError_t err) {
+  if (err != cudaSuccess) {
+    std::fprintf(stderr, "CUDA: %s\n", cudaGetErrorString(err));
+    std::exit(EXIT_FAILURE);
+  }
+}
 
-    float *output_host = (float*)malloc(N * 4 * sizeof(float));
-    float *output_device;
-    cudaMalloc((void **)&output_device, N * 4 * sizeof(float));
-    
-    dim3 grid(N / kBlockSize, 1);
-    dim3 block(kBlockSize, 1);
-    UpsampleNearest2D2XForward<<<grid, block>>>(N, input_device, 1024, 1024, output_device);
-    cudaMemcpy(output_host, output_device, N * 4 * sizeof(float), cudaMemcpyDeviceToHost);
-    for(int i = 0; i < 50; i++) {
-        printf("%.5f\n", output_host[i]);
+int main() {
+  constexpr int planes = 3, h = 5, w = 7;
+  constexpr int count = planes * h * w;
+  std::vector<float> x(count), y(4 * count), dy(4 * count), dx(count);
+  for (int i = 0; i < count; ++i) x[i] = i - 17;
+  for (int i = 0; i < 4 * count; ++i) dy[i] = i % 19 - 9;
+
+  float *small, *large;
+  check(cudaMalloc(&small, count * sizeof(float)));
+  check(cudaMalloc(&large, 4 * count * sizeof(float)));
+  check(cudaMemcpy(small, x.data(), count * sizeof(float), cudaMemcpyHostToDevice));
+  const int blocks = (count + kBlockSize - 1) / kBlockSize;
+  UpsampleNearest2D2XForward<<<blocks, kBlockSize>>>(count, small, h, w, large);
+  check(cudaGetLastError());
+  check(cudaMemcpy(y.data(), large, 4 * count * sizeof(float), cudaMemcpyDeviceToHost));
+
+  check(cudaMemcpy(large, dy.data(), 4 * count * sizeof(float), cudaMemcpyHostToDevice));
+  UpsampleNearest2D2XBackward<<<blocks, kBlockSize>>>(count, large, h, w, small);
+  check(cudaGetLastError());
+  check(cudaMemcpy(dx.data(), small, count * sizeof(float), cudaMemcpyDeviceToHost));
+  check(cudaFree(large));
+  check(cudaFree(small));
+
+  std::vector<float> expected_dx(count, 0);
+  for (int i = 0; i < 4 * count; ++i) {
+    const int plane = i / (4 * h * w);
+    const int row = (i / (2 * w)) % (2 * h);
+    const int col = i % (2 * w);
+    const int parent = (plane * h + row / 2) * w + col / 2;
+    if (y[i] != x[parent]) {
+      std::fprintf(stderr, "forward mismatch at output %d\n", i);
+      return EXIT_FAILURE;
     }
-
-    return 0;
+    expected_dx[parent] += dy[i];
+  }
+  if (dx != expected_dx) {
+    std::fprintf(stderr, "backward mismatch\n");
+    return EXIT_FAILURE;
+  }
+  std::puts("PASS: 3 x 5 x 7 -> 3 x 10 x 14, forward and backward");
 }
