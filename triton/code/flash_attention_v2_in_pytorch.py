@@ -20,19 +20,22 @@ def flash_attention_v2(Q, K, V, B_r=64, B_c=768):
         raise ValueError("incompatible Q, K and V shapes or empty key set")
     if B_r <= 0 or B_c <= 0:
         raise ValueError("tile sizes must be positive")
-    O = Q.new_zeros((rows, V.shape[1]))
-    l = Q.new_zeros((rows, 1))
-    m = Q.new_full((rows, 1), -torch.inf)
+    if not (Q.dtype == K.dtype == V.dtype and Q.device == K.device == V.device):
+        raise ValueError("Q, K and V must share a dtype and device")
+    acc_dtype = torch.float32 if Q.dtype in (torch.float16, torch.bfloat16) else Q.dtype
+    O = Q.new_zeros((rows, V.shape[1]), dtype=acc_dtype)
+    l = Q.new_zeros((rows, 1), dtype=acc_dtype)
+    m = Q.new_full((rows, 1), -torch.inf, dtype=acc_dtype)
 
     # 对应伪代码的第3行，for 1<=i<T_r，注意这里是把Q分成了Tr=[N/B_r]块，每一块的大小是[B_r, d]这么大
     # 所以在python实现的时候就直接通过一个步长为B_r的循环来处理
     for i in range(0, rows, B_r):
-        Qi = Q[i:i+B_r, :]
+        Qi = Q[i:i+B_r, :].to(acc_dtype)
         # 对应伪代码的第 6 行，for 1<=j<=T_c，注意这里是把K, V分成了T_c=[N/B_c]块，每一块的大小是[B_c, d]这么大
         # 所以在python实现的时候就直接通过一个步长为B_c的循环来处理 
         for j in range(0, keys, B_c):  # 遍历 K、V 块
-            Kj = K[j:j+B_c, :]
-            Vj = V[j:j+B_c, :]
+            Kj = K[j:j+B_c, :].to(acc_dtype)
+            Vj = V[j:j+B_c, :].to(acc_dtype)
 
             # 对应伪代码的第8行：on chip, compute Sij，Sij的形状是[B_r, B_c]
             Sij = Qi @ Kj.T
@@ -47,7 +50,7 @@ def flash_attention_v2(Q, K, V, B_r=64, B_c=768):
             m[i:i+B_r] = mi_new
 
     O = O / l  # 对应伪代码第12行，根据softmax的分母校正输出
-    return O
+    return O.to(Q.dtype)
 
 
 if __name__ == "__main__":
