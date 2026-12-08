@@ -1,17 +1,24 @@
 # 0x0. 前言
 
-最近对这个skills又做了一些升级，单独再分享一下。你可以通过这个链接安装这个SKILLS然后开箱即用：
+截至 2026 年 12 月 8 日，本文使用的分析器已更名为 `llm-torch-profiler-analysis`，同一个入口可读取 SGLang、vLLM、TensorRT-LLM 和 TokenSpeed 的 Torch Profiler 导出。已有 trace 可以直接在 CPU 机器上分析。下面从本文核验过的版本运行，`trace` 填自己的 Chrome JSON 或 gzip 文件路径。
 
-https://github.com/BBuf/AI-Infra-Auto-Driven-SKILLS/tree/main/skills/sglang-torch-profiler-analysis
+```bash
+git clone https://github.com/BBuf/AI-Infra-Auto-Driven-SKILLS.git
+cd AI-Infra-Auto-Driven-SKILLS
+git checkout --detach 203c1194ac003e837e1deca611e4289cf3d31d1c
+trace=/path/to/TP-0-DECODE.trace.json.gz
+analyzer=skills/llm-torch-profiler-analysis/scripts/analyze_llm_torch_profile.py
+python3 "$analyzer" --framework sglang --input "$trace"
+```
 
-或者这里也可以：https://github.com/sgl-project/sglang/tree/main/.claude/skills/sglang-torch-profiler-analysis
+如果生产 trace 启用了 CUDA Graph 而 Python 栈不完整，可以用同一模型、形状和 rank 的 eager 记录补充调用位置。用 `--mapping-input "$eager" --formal-input "$graph"` 代替 `--input "$trace"`。对比耗时时读 formal 表。服务端采集还依赖所部署版本的 profiler 和管理端认证。[当前 skill 及采集说明](https://github.com/BBuf/AI-Infra-Auto-Driven-SKILLS/blob/203c1194ac003e837e1deca611e4289cf3d31d1c/skills/llm-torch-profiler-analysis/SKILL.md)
 
 主要目的：如果你想用Claude Code或者Codex优化SGLang模型特别是新的模型，这个SKILL将为你节省大量冷启动做Profile的token并且给你冷启动做分析更加全面和深入的结果。
 
 # 0x1. feature
 
 分点列：
-- 工作流统一为 triage-only，对外只暴露一个入口脚本 `analyze_sglang_torch_profile.py`。
+- 工作流统一为 triage-only，对外只暴露一个入口脚本 `analyze_llm_torch_profile.py`。
 - 输出固定为 3 张表：`kernel table`、`overlap-opportunity table`、`fuse-pattern table`。
 - 默认只渲染 `>=1%` GPU time share 的行。
 - 支持分析已有 `trace.json(.gz)` 或 profile 目录。
@@ -69,6 +76,11 @@ Based on the current skill, analyze `Qwen/Qwen3.5-4B` and `openai/gpt-oss-20b` o
 | decode | P1 | headroom | _fwd_kernel | python/sglang/srt/layers/attention/triton_ops/extend_attention.py(552): extend_attention_fwd | 1566.6 us, share 4.4%, excl 100.0% / hid 0.0% | low | try fusion |
 
 ### Fuse Opportunity Table
+
+**重读这份 H100 历史报告。** 例如 `unquant.py:137 apply` 表示未量化的线性层调用。从这个路径不能推导出下一行一定适用 FP8 scaled MM。先看权重和 KV cache 的实际 dtype，再核对 kernel 与 CPU op。在 vLLM 0.34 的一份 BF16 Qwen2.5 decode 记录里，cache 写入的模板参数含有 `(vllm::Fp8KVCacheDataType)0`。这里的 0 选择 `kAuto`，实际输入和输出均为 BF16。早期分析器把它与独立的 RMSNorm 一起计入量化候选，占那份记录的 16.0%。更新后的分析器消除了该行。这个数字来自另一份 vLLM 记录，下面的 H100 表保留当时的测量值。[vLLM 枚举及 dtype 映射](https://github.com/vllm-project/vllm/blob/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca/csrc/core/vec_dtypes/dtype_fp8.cuh#L16-L28) · [分析器修复与回归用例](https://github.com/BBuf/AI-Infra-Auto-Driven-SKILLS/pull/204)
+
+读 MoE 建议时也要核对算子。采样的 top-k、稠密 FFN 的 gate 和 SiLU 都可能出现在一份稠密模型 trace 里。若抓到 SGLang 的 `fused_topk_deepseek`，它的注册和调用则可直接追到 expert routing。对一条融合候选，表中的 share 是相关 kernel 在本次记录的时间占比。实际可节省多少需要另跑关闭 profiler 的对照实验。[SGLang 路由算子的注册](https://github.com/sgl-project/sglang/blob/1e14b05c174142c087e2c88ffc2545c8e673112c/python/sglang/srt/layers/moe/topk.py#L229-L248)
+
 | Stage | Pattern | Confidence | Related GPU time | Share | Evidence kernels | Current kernel Python location | Candidate fused Python path | Rationale |
 | --- | --- | --- | ---: | ---: | --- | --- | --- | --- |
 | decode | PR #22392 CUTLASS FP8 scaled MM replacing nvjet | Likely | 27.61 ms | 71.7% | nvjet_tst_512x8_64x3_2x1_v_bz_TNT (24.0%)<br>nvjet_tst_256x8_64x6_4x1_v_bz_TNT (16.4%)<br>nvjet_tst_64x8_64x16_4x1_v_bz_splitK_TNT (15.1%) | _compute_lm_head @ python/sglang/srt/layers/logits_processor.py:878<br>apply @ python/sglang/srt/layers/quantization/unquant.py:137<br>forward @ python/sglang/srt/models/qwen3_5_mtp.py:112<br>fast_topk @ python/sglang/srt/utils/common.py:2650 | PR #22392<br>sgl-kernel/python/sgl_kernel/gemm.py<br>python/sglang/srt/layers/quantization/fp8_utils.py | This trace matches a PR-backed / in-flight pattern at 71.7% related GPU time. An open SGLang PR already replaces nvjet FP8 GEMM with CUTLASS to remove memset bubbles and extra copies. |
