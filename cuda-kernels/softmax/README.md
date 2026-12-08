@@ -1,5 +1,8 @@
 ## 0x1. OneFlow/FasterTransformer SoftMax CUDA Kernel 实现学习
 
+
+构建会记录 `NVCC`、`CPPFLAGS`、`NVCCFLAGS` 和 `ARCH`。在同一目录切换显式架构或编译选项时再次执行 `make` 即可；配置和源文件未变时 `make -q` 返回 0。若 `ARCH=native` 而可见 GPU 发生了变化，使用 `make -B` 重新探测，或显式指定架构。
+
 这篇文章主要学习了oneflow的softmax kernel实现以及Faster Transformer softmax kernel的实现，并以个人的角度分别解析了原理和代码实现，最后对性能做一个对比方便大家直观的感受到oneflow softmax kernel相比于FasterTransformer的优越性。我目前处于尽可能去理解oneflow的一些优秀的cuda实现的阶段，做一些知识储备，同时也调研和学习下相关的一些优化库的的cuda kernel。欢迎大家关注这个仓库 https://github.com/BBuf/how-to-optim-algorithm-in-cuda 一起交流学习。性能测试结果如下：
 
 ![图片](https://user-images.githubusercontent.com/35585791/221142822-1c2ef670-00e2-4782-98de-d35a4eebd33c.png)
