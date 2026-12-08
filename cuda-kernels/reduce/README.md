@@ -582,6 +582,8 @@ profile结果：
 
 最后我们在 reduce_v7_shfl_down_sync 的基础上加上数据 Pack，并且使用 OneFlow 的自动选择 GridSize （Block数量）的函数来计算 GridSize 。代码实现如下：
 
+当前[可运行示例](reduce_v8_shfl_down_sync_pack.cu)对两次 launch 都处理标量尾部。可用 `nvcc -O3 -arch=native reduce_v8_shfl_down_sync_pack.cu -o v8 && ./v8 513` 验证。第一阶段 3 个 block 生成 3 个部分和，第二阶段没有完整的 float4，3 个值全部通过尾部路径读入。每个 warp 的 lane 0 写入 shared 后，需要一次块级屏障再交给 warp 0；写之前没有跨 warp 的数据依赖。下面的旧版片段和 A100 测量用来对照优化过程。
+
 ```c++
 #define PackSize 4
 #define kWarpSize 32
