@@ -2,6 +2,41 @@
 
 # 第13课，Ring Attention
 
+## 在一张 CPU 上检查分段统计量
+
+沿 ring 传递 K、V 时，每个 rank 可以保留本地 Q，每收到一段 K、V 就更新对应行的最大值、指数和、加权 V 之和。直接相加两段已归一化的输出会丢失各段的权重。合并时先取两个最大值中较大的那个，将两段的分子和分母都折算到这个基准，等所有分段合并完再除一次。
+
+下面把 7 个 key 切成长度 2、1、4 的三段，改变抵达顺序后再与单次完整 attention 对照。输入为未缩放、无掩码的 FP64 分数。
+
+```python
+import torch
+
+torch.manual_seed(2)
+q, k, v = [torch.randn(7, 5, dtype=torch.float64) for _ in range(3)]
+def partial(k, v):
+    scores = q @ k.T
+    m = scores.amax(1, keepdim=True)
+    weights = (scores - m).exp()
+    return m, weights.sum(1, keepdim=True), weights @ v
+
+def merge(left, right):
+    a, la, oa = left
+    b, lb, ob = right
+    m = torch.maximum(a, b)
+    wa, wb = (a - m).exp(), (b - m).exp()
+    return m, wa * la + wb * lb, wa * oa + wb * ob
+
+parts = [partial(ki, vi) for ki, vi in zip(k.split([2, 1, 4]), v.split([2, 1, 4]))]
+reference = (q @ k.T).softmax(1) @ v
+for order in [(0, 1, 2), (2, 0, 1)]:
+    a, b, c = order
+    _, denom, numerator = merge(merge(parts[a], parts[b]), parts[c])
+    torch.testing.assert_close(numerator / denom, reference)
+```
+
+环形通信负责递送这些分段。能否隐藏通信，需要分开看每跳的发送、接收和本地块计算是否重叠。此例只校验不同抵达顺序下的数值合并。[Ring Attention 原论文](https://arxiv.org/abs/2310.01889)
+
+
 ## 课程笔记
 
 ![](https://github.com/BBuf/how-to-optim-algorithm-in-cuda/releases/download/mdnice-assets-2026-08-05-3/e607565c-2755-4e35-bd3f-6c2880314c6b.png)
