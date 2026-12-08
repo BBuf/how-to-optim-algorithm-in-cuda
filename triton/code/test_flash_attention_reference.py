@@ -8,6 +8,11 @@ from flash_attention_v1_in_pytorch import flash_attention
 from flash_attention_v2_in_pytorch import flash_attention_v2
 
 
+from attention_in_pytorch import safe_softmax_attention, standard_softmax_attention
+from flash_attention_v1_in_pytorch import standard_softmax_attention as v1_reference
+from flash_attention_v2_in_pytorch import standard_softmax_attention as v2_reference
+
+
 class TestBlockwiseAttention(unittest.TestCase):
     def check_both(self, q, k, v, block_cols):
         reference = scaled_dot_product_attention(q.double(), k.double(), v.double(), scale=1.0)
@@ -15,6 +20,17 @@ class TestBlockwiseAttention(unittest.TestCase):
             with self.subTest(version=fn.__name__, dtype=q.dtype, block_cols=block_cols):
                 out = fn(q, k, v, B_r=2, B_c=block_cols)
                 torch.testing.assert_close(out, reference.to(q.dtype))
+
+    def test_high_fp16_scores(self):
+        q = torch.full((2, 1), 400, dtype=torch.float16)
+        k = q[:1]
+        v = q.new_ones(1, 1)
+        self.check_both(q, k, v, 1)
+        for fn in (safe_softmax_attention, standard_softmax_attention, v1_reference, v2_reference):
+            with self.subTest(reference=fn.__module__, fn=fn.__name__):
+                weights, output = fn(q, k, v)
+                torch.testing.assert_close(weights, q.new_ones(2, 1))
+                torch.testing.assert_close(output, q.new_ones(2, 1))
 
     def test_fp16_numerator_range(self):
         q = torch.zeros(2, 8, dtype=torch.float16)
