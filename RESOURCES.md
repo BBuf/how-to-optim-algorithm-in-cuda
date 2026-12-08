@@ -2,6 +2,10 @@
 
 > 本文件汇总了 BBuf 发布的 CUDA / 大模型学习笔记公众号文章，以及 CUDA 和大模型 Infra 相关的优质外部博客资源。
 
+GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor Core](#cute-布局与-tensor-core) · [Triton 与 GPU 算子 DSL](#triton-与-gpu-算子-dsl) · [PTX](#ptx-指令与-kernel-启动) · [论文](#架构与编译论文)。
+
+框架与模型　[PyTorch](#pytorch-的执行和显存) · [Attention 与 MoE](#attention-与-moe) · [多卡通信](#多卡通信) · [大模型和 AIGC](#大模型和aigc的演进记录) · [数据处理](#大模型数据处理) · [模型评测](#大模型评测)。
+
 ### 20. 公众号学习笔记
 
 <details>
@@ -125,9 +129,30 @@
 
 </details>
 
+#### GiantPandaCV 与 BBuf 的学习笔记
+
+- 2022-04 · BBuf / GiantPandaCV　从逐行求绝对值最大值再做缩放入手，看数据打包、缓存中间值和让一个 warp 负责一行各省了什么。[CUDA WarpReduce 学习笔记](https://cloud.tencent.com/developer/article/2009984)
+
+下面按首次入库月份列出几篇可直接对照源码的笔记。
+
+- 2025-07 · 从 C++ 类型分发跟到量化 kernel，比较修复前后的执行时间。[FP8 量化为何受 dispatch dtype 影响](large-language-model/sglang/一个Dispatch%20Dtype引起的fp8%20quant%20kernel性能问题.md)
+- 2025-10 · 对着固定版本的 TileLang，沿 indexer、Top-K 和稀疏注意力追踪形状与代码生成。[从 DeepSeek V3.2 DSA 读 TileLang](large-language-model/kernels/从DeepSeek%20V3.2%20DSA算子看TileLang编译器的细节.md)
+- 2025-12 · 对比 NVFP4 和 MXFP4 的接口、缩放因子和权重打包。[LightX2V 的 FP4 量化 kernel](cuda-mode/tech-notes/LightX2V%20fp4%20quant%20kernel代码笔记.md)
+- 2025-12 · 从 H100 上的 Qwen-Image-Edit 对齐条件开始，读到 Nsight Systems 里的慢算子。[如何定位 PyTorch 模型推理中的性能瓶颈](large-language-model/sglang/如何系统性定位并分析%20PyTorch%20模型推理中的性能瓶颈.md)
+- 2026-03 · 先看评分题给定的输入和 scale 排布，再拆解榜首代码的向量加载与线程分工。[GPU MODE 排行榜的 NVFP4 GEMV](cuda-mode/Leaderboards/GPU-MODE%20Leaderboards之nvfp4_gemv代码阅读.md)
+- 2026-07 · 跟踪 FP32 权重如何拆成两份 BF16，以及 Hopper 上生产者和消费者之间的交接。[HPC-Ops 的 BF16 × FP32 GEMM](cutlass/cute/HPC-Ops%20gemm_bf16xfp32%20kernel逐行解析：从CuTe基础到Hopper%20warp%20specialization.md)
+- 2026-09 · 从 trace 中的 graph 节点和实际执行的 kernel 入手，解释捕获与回放阶段看到的轨道为何不同。[为何 CUDA Graph 回放出现上百条 stream](large-language-model/sglang/SGLang%20某些模型的%20CUDA%20Graph%20为什么会有上百条decode%20cuda%20stream.md)
+
+更多中文长文可按来源查阅　[源码与工程笔记](large-language-model/README.md#源码与工程笔记) · [课程与会议回放](large-language-model/README.md#课程与会议回放) · [译文与译述](large-language-model/README.md#译文与译述) · [转载与署名文章](large-language-model/README.md#转载与署名文章)。
+
 ### 21. CUDA/大模型 学习资料收集
 
 #### 专栏
+
+- 2023-05 · GiantPandaCV　从矩阵乘的指针运算、边界 mask 写到正确性测试，再把 tile 大小交给 autotune。[OpenAI/Triton MLIR 第一章：Triton DSL](https://cloud.tencent.com/developer/article/2317402)
+- 2023-05 · GiantPandaCV　给同一组 batched GEMM 接上 Triton、CUTLASS 和 cuBLAS，可以顺着代码检查批维度和基准设置是否一致。[OpenAI/Triton MLIR 第二章：Batch GEMM benchmark](https://cloud.tencent.com/developer/article/2314934)
+- 杨轶凡的系列可按 TMA、CuTe copy、内存一致性和 PDL 选读，部分文章有中文版。[CUDA / CUTLASS / CuTe 学习笔记](https://yang-yifan.github.io/blogs/blogs.html)
+- Sonny Li 从零写 Ampere 上的 FlashAttention-2。各章链接到对应实现，可以逐个核对 kernel 改动与性能变化。[Flash Attention from Scratch](https://lubits.ch/flash/)
 
 - [CUDA编程入门及优化 专栏by jie.hang](https://www.zhihu.com/column/c_1522503697624346624)
 - [深入浅出GPU优化 专栏by 有了琦琦的棍子](https://www.zhihu.com/column/c_1437330196193640448)
@@ -135,6 +160,53 @@
 - [reed CUDA高性能编程](https://www.zhihu.com/column/c_1696937812497235968)
 
 #### CUDA 相关博客
+
+##### CUDA 计时与访存
+
+- 2023-03 · Lawrence Atkins、David MacLeod　从一次错误的主机计时开始，逐个加入 CUDA event、预热、固定时钟和冷缓存，解释同一段代码为何会测出不同时间。[How to Accurately Time CUDA Kernels in Pytorch](https://blog.speechmatics.com/cuda-timings)
+- 2024-03 · Superjomn　分别画出转置时读、写的连续方向，再用 shared memory 在 tile 内交换坐标。文末保留了三种实现耗时接近的结果。[Memory coalescing in CUDA (2) – Matrix Transpose](https://superjomn.github.io/posts/cuda-memory-coalescing-access-matrix-transpose/)
+- 2024-03 · Superjomn　以全局原子加为起点，逐版比较 shared memory、warp shuffle 和每个 block 写回一次的代价，可与本仓 reduce 示例对读。[Reduce kernel in CUDA](https://superjomn.github.io/posts/reduce-cuda/)
+- 2025-11 · QZero　用朴素 SGEMM 做基线，从线程坐标推导全局访问是否连续，再看分块复用如何改变访存量。[手撕深度学习之 CUDA 矩阵乘法（上篇）](https://www.cnblogs.com/qzero233/p/19183768)
+- 2025-12 · QZero　接着上篇做一维、二维 block tiling。二维化后没有立刻提速的例子，适合练习用 bank conflict 解释实测结果。[手撕深度学习之 CUDA 矩阵乘法（下篇）](https://www.cnblogs.com/qzero233/p/19322474)
+- 2026-02 · Lei Mao　从标量和向量化 shared-memory 读写的对照实验出发，按一次事务涉及的 lane 判断 bank conflict。[CUDA Shared Memory Bank Conflict-Free Vectorized Access](https://leimao.github.io/blog/CUDA-Shared-Memory-Bank-Conflict-Free-Vectorized-Access/)
+- 2026-12 · Connor Pedersen、Matt Nightingale 等　从 tensor pipe 活跃程度和 SM 时钟估算 TFU，结合训练、推理等负载说明这项遥测指标与模型 MFU 的区别。[Measure GPU Compute Efficiency at Scale with NVIDIA Tensor Flop Utilization](https://developer.nvidia.com/blog/measure-gpu-compute-efficiency-at-scale-with-nvidia-tensor-flop-utilization/)
+
+##### CuTe 布局与 Tensor Core
+
+- 2025-01 · Lei Mao　从一个具体 MMA atom 出发，对 A、B、C 手算每个线程持有的元素，再对照 tiled copy 与 tiled MMA 的 partition。[CuTe Tiled MMA](https://leimao.github.io/blog/CuTe-Tiled-MMA/)
+- 2025-04 · Colfax Research　沿 SM100 的 CuTe 教程追踪累加器的生命周期，依次读 TMEM 分配、异步 MMA、同步和取回结果。[Writing GEMM Kernels Using Tensor Memory for NVIDIA Blackwell GPUs](https://research.colfax-intl.com/cutlass-tutorial-writing-gemm-kernels-using-tensor-memory-for-nvidia-blackwell-gpus/)
+- 2025-09 · Sonny Li　在自己的 Ampere attention kernel 上，作者按不同搬运指令分析冲突，并对照 swizzle 前后的 shared-memory 指标。[Flash Attention from Scratch, Part 4：Bank Conflicts & Swizzling](https://lubits.ch/flash/Part-4)
+- 2025-10 · Lei Mao　把 PTX 的转置与非转置加载画成 thread-value 映射，再解释 CuTe 拷贝原语的命名。[CuTe ldmatrix](https://leimao.github.io/blog/CuTe-ldmatrix/)
+- 2025-11 · Sonny Li　同一 kernel 在两款 Ampere GPU 上表现不同。对比 A100 和 RTX 3090 的计算流水线及标量指令吞吐，定位差异。[Flash Attention from Scratch, Part 7：A100 Profiling](https://lubits.ch/flash/Part-7)
+- 2026-02 · Stuart Sul、Chris Ré　具体看 Tensor Core 如何看到其他执行单元的写入、TMEM 读写怎样流水化，以及 cluster 配置如何限制 occupancy。[ThunderKittens 2.0：Even Faster Kernels for Your GPUs](https://hazyresearch.stanford.edu/blog/2026-02-19-tk-2)
+- 2026-03 · Mufeez Amjad　GPU MODE 比赛手记。作者先把四组形状按 K 深度和 N 宽度拆开，再比较 TMA、warp specialization 和 cluster multicast 对各组的影响。[Optimizing NVFP4 Grouped GEMM on Blackwell：Worklog](https://mufeezamjad.com/blog/nvfp4-group-gemm)
+- 2026-06 · 杨轶凡　用一个 BF16 K-major tile 逐层推导 shared-memory 地址、stride 和 swizzle 怎样编码进 MMA 描述符。[Blackwell MMA SMEM Descriptor](https://yang-yifan.github.io/blogs/smem_descriptor/smem_descriptor.html)
+- 2026-06 · 杨轶凡（中文版）　从 Ampere 的矩阵取数读到 Hopper 的布局要求，按图对照基础 layout 与 swizzle 组合后的地址。[Tensor Core MMA Swizzle Layout](https://yang-yifan.github.io/blogs/mma_swizzle/mma_swizzle_cn.html)
+- 2026-06 · Colfax Research　顺着输入 fragment 和 scale-factor 的排布，把一份稠密 BF16 示例改成 SM12x 的 blockscaled MMA。[NVFP4 Blockscaled GEMM on NVIDIA RTX Pro Blackwell GPUs (SM12x)](https://research.colfax-intl.com/cutlass-tutorial-nvfp4-blockscaled-gemm-on-nvidia-rtx-pro-blackwell-gpus-sm12x/)
+- 2026-08 · Colfax Research　承接上一篇，在同一张 RTX PRO 6000 上依次改 threadblock 顺序、epilogue 和 scale-factor 访存，比较不同矩阵尺寸下的收益。[Optimizing an NVFP4 Blockscaled GEMM on RTX PRO 6000 Blackwell GPU (SM120)](https://research.colfax-intl.com/optimizing-an-nvfp4-blockscaled-gemm-on-rtx-pro-6000-blackwell-gpu-sm120/)
+- 2026-11 · tom-jerr　用交互图切换 plain 与 swizzled 地址，跟踪谁提供地址、谁接收数据，最后得到具体的 Swizzle 模板参数。[从 Bank Conflict 到 CUTLASS Swizzle：推导 ldmatrix 的访存布局](https://tom-jerr.github.io/cuda/%E4%BB%8E-bank-conflict-%E5%88%B0-cutlass-swizzle%EF%BC%9A%E6%8E%A8%E5%AF%BC-ldmatrix-%E7%9A%84%E8%AE%BF%E5%AD%98%E5%B8%83%E5%B1%80)
+
+##### Triton 与 GPU 算子 DSL
+
+- 2022-11 · Superjomn　迁移参与者用当时的 GEMM 和逐级 IR 说明 TritonGPU 为什么需要 layout，以及 convert_layout 消除和软件流水线做了哪些事。[OpenAI/Triton MLIR 迁移工作简介](https://superjomn.github.io/posts/triton-mlir-publish/)
+- 2023-04 · Fei Kong　通过一组小 kernel 改变 block 和 warp 配置，在生成的 PTX 里逐项寻找向量化、规约和 Tensor Core 指令。[Demystify OpenAI Triton](https://fkong.tech/posts/2023-04-23-triton-cuda/)
+- 2024-05 · Benjamin Spector 等　用 tile 作为数据类型来读一个 attention kernel，观察哪些操作交给 DSL、哪些数据搬运和并行安排仍由作者控制。[ThunderKittens：A Simple Embedded DSL for AI Kernels](https://hazyresearch.stanford.edu/blog/2024-05-12-quick-tk)
+- 2026-01 · Jinman Xie、Qiqi Xiao　沿矩阵乘的 K 循环理解 tile API，再改变 block 到输出 tile 的映射，比较 L2 复用。[How to Write High-Performance Matrix Multiply in NVIDIA CUDA Tile](https://developer.nvidia.com/blog/how-to-write-high-performance-matrix-multiply-in-nvidia-cuda-tile/)
+- 2026-08 · Vikas Malepati 等　看 AMD 团队怎样把 GLU 留在 GEMM 的 epilogue，逐版加入直接加载到 LDS、预取和 persistent scheduling。[Optimizing GEMM + Activation on CDNA4 with TLX](https://www.amd.com/en/developer/resources/technical-articles/2026/optimizing-gemm-with-tlx.html)
+- 2026-12 · Meta、AMD 的 TLX.ops 开发者　同一篇里有 Blackwell 和 MI350X 的 GEMM，可对照 TMEM 交接、CLC 调度与 AMD 的分 wave 流水线。[TLX.ops：Bridging Kernel Research and Real-World Performance](https://pytorch.org/blog/tlx-ops-bridging-kernel-research-and-real-world-performance/)
+- 2026-12 · Dheemanth Manur 等　以 cuFFTDx 为例，在 CUDA 13.5 的预览接口里从 tile kernel 调 SIMT 库，明确 tile 形状和 warp 数的约束。[Combine Tile Code and SIMT Library Calls in One Kernel with NVIDIA CUDA Tile](https://developer.nvidia.com/blog/combine-tile-code-and-simt-library-calls-in-one-kernel-with-nvidia-cuda-tile/)
+
+##### PTX 指令与 kernel 启动
+
+- 2025-03 · Tony Scudiero、Jonathan Bentz　从 CUDA C++ 走到 PTX、cubin、fatbin，再看驱动选择机器码或 JIT 的条件，适合配合本仓 PTX ISA 笔记。[Understanding PTX, the Assembly Language of CUDA GPU Computing](https://developer.nvidia.com/blog/understanding-ptx-the-assembly-language-of-cuda-gpu-computing/)
+- 2025-07 · Jonathan Bentz、Tony Scudiero　在融合 GEMM、top-k 和 softmax 的 CUTLASS 示例里移除一处内联 PTX，比较生成指令和运行结果。[Advanced NVIDIA CUDA Kernel Optimization Techniques：Handwritten PTX](https://developer.nvidia.com/blog/advanced-nvidia-cuda-kernel-optimization-techniques-handwritten-ptx/)
+- 2026-06 · 杨轶凡（中文版）　用前后相依的两次计算解释启动和等待应该放在哪儿，再讨论 profiler 里怎样识别重叠。[使用 Programmatic Dependent Launch (PDL) 降低端到端延迟](https://yang-yifan.github.io/blogs/pdl/pdl_cn.html)
+
+##### 架构与编译论文
+
+- 2025-05 · Keren Zhou 等　把线程、寄存器与张量坐标之间的映射写成二元域上的线性变换，再看 Triton 编译器怎样决定布局转换需要哪些跨线程操作。[Linear Layouts：Robust Code Generation of Efficient Tensor Computation Using F₂](https://arxiv.org/html/2505.23819)
+- 2025-07 · Aaron Jarmusch、Nathan Graddon、Sunita Chandrasekaran　对照 GH100 与 GB203 的指令、缓存和 shared memory 测试，读数时可分别检查时钟开销、延迟与吞吐。[Dissecting the NVIDIA Blackwell Architecture with Microbenchmarks](https://arxiv.org/html/2507.10789)
+- 2026-10 · Nathan Graddon、Aaron Jarmusch、Sunita Chandrasekaran　通过显式控制页面放置，分开测量本地 HBM、远端内存以及超额分配后的迁移，观察用量跨过 HBM 容量时带宽怎样变化。[Understanding NVIDIA Grace–Blackwell Unified Memory Through Placement-Controlled Microbenchmarks](https://arxiv.org/html/2610.20354)
 
 <details>
 <summary>点击展开/收起 CUDA优质博客列表</summary>
@@ -357,6 +429,29 @@
 
 #### 大模型Infra相关博客（DeepSeek，VERL, Megatron-LM, SGLang，vLLM，xDiT等）
 
+##### PyTorch 的执行和显存
+
+- 2023-10 · yewentao　中文示例从同一 stream 的顺序执行讲到跨 stream 的事件等待，适合拿来推演一次异步拷贝的依赖。[Pytorch Cuda Streams Introduction](https://wentao.site/zh-cn/cuda_streams/)
+- 2023-11 · Fei Kong　用 CPU 提交不及时导致的空闲区间说明 GPU 利用率的含义，再看异步执行和 CUDA Graph 各能消除哪段等待。[如何把 PyTorch 的 GPU 利用率提升到 100%？](https://fkong.tech/posts/2023-11-19-torch-gpu-util/)
+- 2023-12 · Aaron Shi、Zachary DeVito　在 ResNet50 的 OOM 示例里沿内存时间线回看仍存活的分配，并用调用栈找到张量来自哪里。[Understanding GPU Memory 1：Visualizing All Allocations over Time](https://pytorch.org/blog/understanding-gpu-memory-1/)
+- 2023-12 · Aaron Shi、Zachary DeVito　承接前篇，用 callback 保留张量的例子解释锯齿形显存曲线，再用引用环检测器找到对象链。[Understanding GPU Memory 2：Finding and Removing Reference Cycles](https://pytorch.org/blog/understanding-gpu-memory-2/)
+- 2025-12 · Fei Kong　从 Inductor 分区、捕获和回放跟到 CUDA Graph Trees，用 allocator 状态解释分支间共享内存池的条件。[How CUDA Graph Works in torch.compile](https://fkong.tech/posts/2025-12-23-cuda-graph-in-torch-compile/)
+
+##### Attention 与 MoE
+
+- 2024-06 · Brian Chu 等　沿 MegaBlocks 的 dropless 路径读专家并行，再看它怎样配合 FSDP 分片、通信和分布式 checkpoint。[Training MoEs at Scale with PyTorch](https://pytorch.org/blog/training-moes/)
+- 2024-12 · FlashInfer Community　从 block sparsity 与 vector sparsity 的寻址方式，读到 JIT 如何为不同注意力变体定制 kernel。[FlashInfer 0.2：Efficient and Customizable Kernels for LLM Inference Serving](https://flashinfer.ai/2024/12/16/flashinfer-v02-release.html)
+- 2025-08 · Less Wright、Adnan Hoque、Garrett Goon　把多个专家的小 GEMM 收进同一持久化 kernel，再看 tile 发射顺序为何改变 L2 中的权重复用。[Accelerating MoE’s with a Triton Persistent Cache-Aware Grouped GEMM Kernel](https://pytorch.org/blog/accelerating-moes-with-a-triton-persistent-cache-aware-grouped-gemm-kernel/)
+- 2026-06 · Charles Frye、Timothy Feng、David Wang　作者按上游 PR 解释短 query、KV 分页和不规则 GQA 头数各浪费了哪些工作，每处优化都有对应输入形状。[Making FlashAttention-4 Faster for Inference](https://modal.com/blog/flash-attention-4-faster)
+- 2026-06 · NVIDIA Team　从每个 rank 实收的 token 数出发，比较调度共享专家和在冗余专家副本间分流各能缓解哪一种不均衡。[Improving DeepEP MoE Load Balance in SGLang with Waterfill and LPLB](https://www.lmsys.org/blog/2026-06-26-waterfill-lplb)
+
+##### 多卡通信
+
+- 2025-09 · Stuart Sul 等　从设备间寻址、VMM 讲到 NVSwitch，解释单个 GPU kernel 如何访问对端数据、怎样测 NVLink 带宽。[One Kernel for All Your GPUs](https://hazyresearch.stanford.edu/blog/2025-09-22-pgl)
+- 2025-10 · Szymon Ożóg　接续旧收藏里的第一篇，实测单机 one-shot 和 two-shot AllReduce，比较原子累加与并行规约。[Penny 通信库开发手记（二）](https://szymonozog.github.io/posts/2025-10-26-Penny-worklog-2.html)
+- 2025-11 · Szymon Ożóg　把节点内 IPC 规约与节点间交换接起来，再将通信库装回模型，用端到端耗时检查微基准的结论。[Penny 通信库开发手记（三）](https://szymonozog.github.io/posts/2025-11-11-Penny-worklog-3.html)
+- 2025-11 · Stuart Sul 等　接续同组的多 GPU 内核文章，分别用数据、张量、序列和专家并行示例解释计算与通信怎样重叠。[Loads and Loads of Fluffy Kittens](https://hazyresearch.stanford.edu/blog/2025-11-17-fluffy-kittens)
+
 <details>
 <summary>点击展开/收起 大模型Infra优质博客列表</summary>
 
@@ -447,6 +542,15 @@
 <summary>点击展开/收起 大模型和AIGC的演进</summary>
 
 ##### Linear Attention
+
+**近年补读**
+
+- 2024-05 · Tri Dao。从分块矩阵的对角块、跨块状态传递，推导 Mamba-2 的 SSD 前向算法。[State Space Duality (Mamba-2) Part III - The Algorithm](https://tridao.me/blog/2024/mamba2-part3-algorithm/)
+- 2024-12 · Songlin Yang。从一个低效的并行扫描推到分块 WY 表示，对照 DeltaNet 递推式与矩阵乘法。[DeltaNet Explained (Part II)](https://sustcsonglin.github.io/blog/2024/deltanet-2/)
+- 2026-03 · Tri Dao 博客。比较两代 Mamba 的离散化公式，再看复数状态如何用实数旋转实现。[Mamba-3 Part 2 - Methodological Deep Dive](https://tridao.me/blog/2026/mamba3-part2/)
+
+**原收藏**
+
 - [github仓库](https://github.com/BlinkDL/RWKV-LM)
 - [rwkv论文原理解读](https://www.zhihu.com/question/602564718)
 - [RWKV的微调教学，以及RWKV World：支持世界所有语言的生成+对话+任务+代码](https://zhuanlan.zhihu.com/p/638326262)
@@ -465,6 +569,15 @@
 - [Transformer，SSM，Linear Attention的联系与理解](https://zhuanlan.zhihu.com/p/705837508)
 
 ##### MOE
+
+**近年补读**
+
+- 2023-12 · Omar Sanseviero 等。用专家容量、丢弃 token 和辅助损失三个概念理解稀疏路由。[Mixture of Experts Explained](https://huggingface.co/blog/moe)
+- 2025-04 · 罗西的思考。跟着 DeepSeek V1 到 V3 拆开共享专家、细粒度专家和负载均衡策略。[探秘Transformer系列之（29）--- DeepSeek MoE](https://www.cnblogs.com/rossiXYZ/p/18835426)
+- 2026-11 · EUROPA 联合团队。看万亿参数 MoE 训练中优化器分片、激活卸载和显存碎片如何相互制约。[Training a 1T-Parameter MoE on EU public infrastructure with PyTorch and TorchTitan](https://pytorch.org/blog/training-a-1t-parameter-moe-on-eu-public-infrastructure-with-pytorch-and-torchtitan/)
+
+**原收藏**
+
 - [mixture-of-experts-with-expert-choice](https://blog.research.google/2022/11/mixture-of-experts-with-expert-choice.html)
 - [MoE训练论文解读之Megablocks：打破动态路由限制](https://zhuanlan.zhihu.com/p/653270049)
 - [MoE训练论文解读之Tutel: 动态切换并行策略实现动态路由](https://zhuanlan.zhihu.com/p/653518289)
@@ -485,6 +598,15 @@
 - [图解Mixtral 8 * 7b推理优化原理与源码实现](https://mp.weixin.qq.com/s/WUx73P_LN6TA-6DW6nNvKQ)
 
 ##### 大模型知识介绍
+
+**近年补读**
+
+- 2024-09 · Qwen 团队。按模型规模对读基础模型和指令模型的评测，辨认后训练改变了哪些能力。[Qwen2.5-LLM：扩展大型语言模型的边界](https://qwenlm.github.io/zh/blog/qwen2.5-llm/)
+- 2025-04 · Qwen 团队。从预训练和后训练配方理解同一权重怎样支持思考与非思考两种模式。[Qwen3：思深，行速](https://qwenlm.github.io/zh/blog/qwen3/)
+- 2025-11 · Ai2。沿公开的训练阶段和中间权重，追踪同一模型怎样从基础模型变成推理模型。[Olmo 3: Charting a path through the model flow to lead open-source AI](https://allenai.org/blog/olmo3)
+- 2026-12 · Qwen 团队。读模型卡的层配置，把 Gated DeltaNet、稀疏注意力和每 token 激活参数量对应起来。[Qwen4-35B-A3B 模型卡](https://huggingface.co/Qwen/Qwen4-35B-A3B)
+
+**原收藏**
 
 - [压缩下一个 token 通向超过人类的智能](https://zhuanlan.zhihu.com/p/619511222)
 - [LLM 入门笔记-Tokenizer](https://zhuanlan.zhihu.com/p/669901093)
@@ -672,18 +794,47 @@
 - [Cosmopedia: 如何为预训练构建大规模合成数据集](https://zhuanlan.zhihu.com/p/706832032)
 
 ##### Agent
+
+**工作流、上下文与记忆**
+
+- 2024-12 · Anthropic。对比路由、并行和评审循环的例子，判断任务何时需要由模型决定下一步。[Building effective agents](https://www.anthropic.com/research/building-effective-agents)
+- 2025-09 · Anthropic。比较即时检索、上下文压缩和持久化笔记如何保留跨步骤所需的信息。[Effective context engineering for AI agents](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)
+- 2026-11 · Anthropic。用跨会话实验观察代理如何写笔记、整理记忆，并把重要信息提到下次可见的位置。[The components of agent memory](https://www.anthropic.com/research/components-of-agent-memory)
+
+**原收藏**
+
 - [一个不是很长的综述：AI-Agent，Language Agent（语言代理，智能体）下一代语言大模型的发展](https://zhuanlan.zhihu.com/p/665355126)
 - [NLP（廿二）：LLM 时代的 multi-agent 系统](https://zhuanlan.zhihu.com/p/665644399)
 - [关于 Agent 开发的一些思考](https://zhuanlan.zhihu.com/p/666401588)
 - [AI Agent万字长文总结](https://zhuanlan.zhihu.com/p/662460753)
 
 ##### 多模态
+
+**近年补读**
+
+- 2024-08 · Qwen 团队。把动态分辨率产生的视觉 token 数量与 M-RoPE 的时间、空间坐标联系起来。[Qwen2-VL: 更清晰地看世界](https://qwenlm.github.io/zh/blog/qwen2-vl/)
+- 2025-02 · Orr Zohar 等。对照三种参数规模在 Video-MME 等评测上的表现，再跟踪处理器如何把视频和提问送入模型。[SmolVLM2: Bringing Video Understanding to Every Device](https://huggingface.co/blog/smolvlm2)
+- 2025-03 · Qwen 团队。看 Thinker–Talker 如何分工理解与语音生成，以及音视频怎样在时间上对齐。[Qwen2.5 Omni: See, Hear, Talk, Write, Do It All!](https://qwenlm.github.io/zh/blog/qwen2.5-omni/)
+- 2026-08 · no_name（地平线开发者社区）。按 PyTorch 模块跟踪一张图从视觉编码器、Patch Merger 到语言模型的张量路径。[【大模型】Qwen2.5-VL 网络结构简介](https://developer.horizon.auto/blog/14075)
+
+**原收藏**
+
 - [多模态大模型 CLIP, BLIP, BLIP2, LLaVA, miniGPT4, InstructBLIP 系列解读](https://zhuanlan.zhihu.com/p/653902791)
 - [多模态大模型超详细解读 (目录)](https://zhuanlan.zhihu.com/p/625926419)
 - [我们与 GPT-4V 的距离](https://zhuanlan.zhihu.com/p/686257072)
 - [LLaVA（二）LLaVA-1.5 论文解读](https://zhuanlan.zhihu.com/p/696402890)
 
 ##### 大模型训练和微调技术
+
+**近年补读**
+
+- 2024-10 · Hugging Face。用有效 token 数不同的微批次检查梯度累积，找出损失平均时分母的差异。[Fixing Gradient Accumulation](https://huggingface.co/blog/gradient_accumulation)
+- 2024-11 · Ai2。对照 Tülu 3 的指令微调、偏好优化和可验证奖励，读各阶段的数据与评测。[Tülu 3: The next era in open post-training](https://allenai.org/blog/tulu-3-technical)
+- 2025-09 · John Schulman 等。对照全量微调实验，看 LoRA 的秩、注入层、批大小和学习率分别影响什么。[LoRA Without Regret](https://thinkingmachines.ai/blog/lora/)
+- 2026-11 · Thinking Machines Lab。从反向传播的分块缩放读到重新量化时的随机舍入，理解 4 位训练的数值误差来源。[End‑to‑End 4‑Bit Training](https://thinkingmachines.ai/blog/end-to-end-4-bit-training/)
+- 2026-11 · 罗西的思考。沿作者的教学复刻检查 Muon 正交化与参数分组，再对照文中标出的论文依据。[【轻量化复刻大模型 / KIMI K3】Muon 优化器及 KIMI K3 训练系统](https://www.cnblogs.com/rossiXYZ/p/23620318)
+
+**原收藏**
 
 - [Megatron-LM 分布式执行调研](https://strint.notion.site/Megatron-LM-86381cfe51184b9c888be10ee82f3812)
 - [BLOOM 训练背后的技术](https://www.cnblogs.com/Matrix_Yao/p/17238627.html)
@@ -805,6 +956,15 @@
 
 ##### 大模型推理技术
 
+**近年补读**
+
+- 2023-10 · Tri Dao 等。把长 KV 序列分段并行计算，再从分段归约理解单 token 解码如何扩大 GPU 并行度。[Flash-Decoding for long-context inference](https://pytorch.org/blog/flash-decoding/)
+- 2026-03 · AuthorGan（博客园）。用 nano-vLLM 中的 KV 压缩实现追踪页表与 slot mapping，检查写入和读取是否一致。[KvLLM：我把 KV Cache 压缩技术放进了 nano-vLLM 中](https://www.cnblogs.com/nanokvllm/p/19724855)
+- 2026-09 · LMSYS 技术博客。对照 NVFP4 KV 的内存布局、解码 kernel 和长上下文质量测试，读懂量化的代价。[Accelerating Long‑Context and Agentic Inference with NVFP4 KV Cache](https://www.lmsys.org/blog/2026-09-16-nvfp4-kv-cache)
+- 2026-11 · LMSYS 技术博客。从 ERNIE 低时延解码的带宽瓶颈出发，逐项看算子融合、并行配置和执行重叠的适用条件。[Toward the Decode Limit: ERNIE 5.5 Flash at 1074 tokens/s on SGLang](https://www.lmsys.org/blog/2026-11-23-ernie55-flash-low-latency)
+
+**原收藏**
+
 - [聊聊大模型推理服务中的优化问题](https://zhuanlan.zhihu.com/p/677650022)
 - [聊聊大模型推理中的分离式推理](https://zhuanlan.zhihu.com/p/706469785)
 - [大幅优化推理过程，字节高性能Transformer推理库获IPDPS 2023最佳论文奖 ](https://mp.weixin.qq.com/s/5TM4PXTUBZuOfZlltFfrsQ)
@@ -907,6 +1067,14 @@
 
 ##### 扩散模型
 
+**近年补读**
+
+- 2024-06 · Hugging Face Diffusers。从 SD3 的文本编码器与 MMDiT 读到 rectified flow 的训练目标。[Diffusers welcomes Stable Diffusion 3](https://huggingface.co/blog/sd3)
+- 2026-10 · Hugging Face Diffusers。从 FLUX.2 沿用的 VAE 推算一张图对应多少 token，再看 FLUX.3 在哪一层开始让文本与图像相互注意。[Welcome FLUX.3 Image Klein in Diffusers: The latest open image generation model from Black Forest Labs](https://huggingface.co/blog/flux-3)
+- 2026-11 · Chao Wang。从条件速度场的回归目标推到 SD3 的采样轨迹，配合文中代码检查插值方向。作者于 12 月 7 日修订。[Flow Matching 与 Rectified Flow：从速度场到 SD3](https://chaowang15.github.io/deep-learning/flow-matching/)
+
+**原收藏**
+
 - [都2023年了，我不允许你还不懂DDPM！](https://zhuanlan.zhihu.com/p/663880249)
 - [Kandinsky-3：最大的开源文生图模型](https://zhuanlan.zhihu.com/p/668853830)
 - [视频生成迎来SD时代：Stable Video Diffusion开源了！](https://zhuanlan.zhihu.com/p/668100036)
@@ -931,6 +1099,15 @@
 
 ##### 文生视频
 
+**近年补读**
+
+- 2023-12 · Google Research。看 VideoPoet 怎样把视频和音频离散化，并用自回归模型续写视频片段。[VideoPoet: A large language model for zero-shot video generation](https://research.google/blog/videopoet-a-large-language-model-for-zero-shot-video-generation/)
+- 2025-01 · Hugging Face Diffusers。对比开源视频模型的时空压缩、帧数、分辨率和推理显存，读出模型比较表的前提。[State of open video generation models in Diffusers](https://huggingface.co/blog/video_gen)
+- 2025-07 · Comfy 团队。沿 Wan2.2 工作流检查高噪声与低噪声专家在采样中的切换位置。[Wan2.2 Day-0 Support in ComfyUI](https://blog.comfy.org/p/wan22-day-0-support-in-comfyui)
+- 2026-02 · LMSYS 技术博客。用同一视频形状比较按帧和按 token 切分序列的通信量，再看文本编码器与 DiT 的并行配置。[SGLang‑Diffusion: Advanced Optimizations for Production‑Ready Video Generation](https://www.lmsys.org/blog/2026-02-16-sglang-diffusion-advanced-optimizations/)
+
+**原收藏**
+
 - [Datawhale AI视频生成学习](https://datawhaler.feishu.cn/docx/G4LkdaffWopVbwxT1oHceiv9n0c)
 - [OpenAI Sora背后的技术架构](https://zhuanlan.zhihu.com/p/683002680)
 - [从零实现CLIP模型](https://zhuanlan.zhihu.com/p/676480190)
@@ -947,20 +1124,55 @@
 
 ##### 强化学习
 
+**近年补读**
+
+- 2023-10 · Hugging Face。复现 PPO 学习曲线时，从奖励处理、策略更新和 Adam 的数值差异排查偏差。[The N Implementation Details of RLHF with PPO](https://huggingface.co/blog/the_n_implementation_details_of_rlhf_with_ppo)
+- 2024-09 · Qwen 团队。对照数学推理中的工具调用、奖励模型和测试集去污染，理解成绩的评测条件。[Qwen2.5-Math: 世界领先的数学开源大语言模型](https://qwenlm.github.io/zh/blog/qwen2.5-math/)
+- 2025-01 · Hugging Face Open-R1。梳理复现 DeepSeek-R1 当时缺失的数据、奖励与训练配方，区分已公开材料和待验证步骤。[Open-R1: a fully open reproduction of DeepSeek-R1](https://huggingface.co/blog/open-r1)
+- 2026-06 · PyTorch 技术博客。沿一次 rollout 追踪 Ray 调度、生成、权重同步和训练，理解大规模 RL 的数据流。[Miles: A PyTorch-Native Stack for Large-Scale LLM RL Post-Training](https://pytorch.org/blog/miles-a-pytorch-native-stack-for-large-scale-llm-rl-post-training/)
+
+**原收藏**
+
 - [聊聊GRPO算法——从Open R1来看如何训练DeepSeek R1模型](https://www.cnblogs.com/zhiyong-ITNote/p/18702470)
 
 ##### 大模型服务
+
+**近年补读**
+
+- 2024-01 · LMSYS 技术博客。从共享前缀请求走读 RadixAttention 的前缀树、KV 复用和请求调度。[Fast and Expressive LLM Inference with RadixAttention and SGLang](https://www.lmsys.org/blog/2024-01-17-sglang/)
+- 2025-09 · LMSYS 技术博客。沿一次缓存命中和回填，区分 GPU、主存和外部存储间的数据搬运与控制决策。[SGLang HiCache: Fast Hierarchical KV Caching with Your Favorite Storage Backends](https://www.lmsys.org/blog/2025-09-10-sglang-hicache/)
+- 2025-11 · Livinfly。顺着一次请求阅读 nano-vLLM 的 Scheduler、BlockManager 和 ModelRunner，追踪各自维护的状态。[nano-vLLM 简单梳理](https://livinfly.github.io/p/nano_vllm_combing/)
+- 2026-08 · LMSYS 技术博客。看权重守护进程如何通过 CUDA IPC 和 meta device 恢复推理引擎，以及何时需要从磁盘加载。[Fast Engine Recovery: Sub‑Second Engine Restart for SGLang via Weight Cache Daemon](https://www.lmsys.org/blog/2026-08-21-sglang-fast-recovery)
+
+**原收藏**
 
 - [Gradio：轻松实现AI算法可视化部署](https://zhuanlan.zhihu.com/p/374238080)
 - [vllm vs TGI 部署 llama v2 7B 踩坑笔记](https://zhuanlan.zhihu.com/p/645732302)
 
 ##### Agent
 
+**代理实现与跨会话测试**
+
+- 2024-12 · Aymeric Roucher 等。从一个最小代理的工具接口与执行循环，比较代码动作和结构化工具调用。[Introducing smolagents, a simple library to build agents](https://huggingface.co/blog/smolagents)
+- 2025-11 · Anthropic。比较初始化会话和后续开发会话，看功能清单、进度记录与测试怎样衔接多次运行。[Effective harnesses for long-running agents](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents)
+- 2026-03 · Anthropic。用一个应用开发实验检查规划、实现、浏览器验收三种角色，观察删去中间评审后的质量变化。[Harness design for long-running application development](https://www.anthropic.com/research/harness-design-long-running-apps)
+
+**原收藏**
+
 - [Agent is all you need | AI智能体前沿进展总结](https://zhuanlan.zhihu.com/p/655425020)
 - [Qwen 7B大模型ReAct Prompt详解以及LLM 智能体Agent实战](https://zhuanlan.zhihu.com/p/664477178)
 - [开源大语言模型作为 LangChain 智能体](https://zhuanlan.zhihu.com/p/683464443)
 
 ##### 大模型数据处理
+
+**近年补读**
+
+- 2023-08 · Ai2。追踪 Dolma 的来源混合与去重选择，看看作者怎样记录预训练语料的构成。[Ai2 Dolma: 3 trillion token open corpus for language model pretraining](https://allenai.org/blog/dolma-3-trillion-tokens-open-llm-corpus-9a0ff4b8da64)
+- 2024 · Hugging Face FineWeb 团队。用同等训练预算下的消融实验，分辨文本抽取、过滤和去重各自带来的变化。[FineWeb: decanting the web for the finest text data at scale](https://huggingfacefw-blogpost-fineweb-v1.static.hf.space/index.html)
+- 2024-09 · 致Great AI（火山引擎开发者社区）。对照中文教育质量打分模型与随机抽样基线，在 CEval、CMMLU 曲线上比较不同筛选策略。[OpenCSG 开源中文版 Fineweb Edu 数据集](https://developer.volcengine.com/articles/7412467342677901348)
+- 2026-08 · Ai2 技术博客。用泰语语料的实际损失解释为何句段去重会误删，比较作者保留的文档级去重和新增的截断新闻过滤。[How researchers adapted Dolma for better Thai language models](https://allenai.org/blog/thai-llm-dolma)
+
+**原收藏**
 
 - [详谈大模型训练中的数据收集、处理与模型影响：A Survey of Large Language Models工作中的数据总结](https://mp.weixin.qq.com/s/bHsb631KA5AaulBHNT5m9w)
 - [过去三个月，LLaMA系模型发展如何？指令微调的核心问题又是什么？ ](https://mp.weixin.qq.com/s/cXPNyOeK9vFjJcgxc_LqZQ)
@@ -970,11 +1182,23 @@
 
 ##### 大模型评测
 
+**近年补读**
+
+- 2022-11 · Stanford CRFM。以 HELM 的任务场景和多指标矩阵为例，检查模型分数在准确率以外遗漏了哪些维度。[Language Models are Changing AI: The Need for Holistic Evaluation](https://crfm.stanford.edu/2022/11/17/helm)
+- 2024-04 · Tianle Li 等。用 Arena-Hard 的真实提问筛选和置信区间，判断评测题能否区分两个接近的模型。[From Live Data to High‑Quality Benchmarks: The Arena‑Hard Pipeline](https://www.lmsys.org/blog/2024-04-19-arena-hard/)
+- 2026-01 · Anthropic。按任务、轨迹和评分器拆开代理评测，再用 pass@k 与 pass^k 区分偶尔成功和稳定成功。[Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)
+- 2026-06 · Ai2。比较两个训练 checkpoint 时，把标准误、最小可检测差异和可复现配置一起纳入判断。[olmo-eval: An evaluation workbench for the model development loop](https://allenai.org/blog/olmo-eval)
+
+**原收藏**
+
 - [“评测即科学”：首篇大语言模型评测的综述，一文带你全面了解大模型评测的现状、方法和挑战](https://zhuanlan.zhihu.com/p/642689101)
 - [开源模型离GPT-4有多远，OpenCompass LLM评测 8月榜单新鲜出炉](https://zhuanlan.zhihu.com/p/653577364)
 - [关于openCompass与大模型评测现状的分析](https://zhuanlan.zhihu.com/p/652688939)
 
 ##### 李沐论文精度文字版专栏
+
+
+从作者目录按领域选论文，可以同时找到论文原文、讲解视频与时间轴。[李沐的论文精读目录](https://github.com/mli/paper-reading)
 
 - [李沐论文精度文字版专栏](https://www.zhihu.com/column/c_1656053216138719233)
 

@@ -4,6 +4,8 @@ CUDA, GPU kernel, and AI infrastructure optimization notes.
 
 This repository collects hands-on CUDA kernels, CUTLASS/CuTe notes, Triton examples, PTX ISA notes, PyTorch internals notes, and LLM inference/training optimization material. It is one of my main public study and engineering notebooks for GPU systems work.
 
+The [annotated reading list](RESOURCES.md) collects original engineering blogs and Chinese study notes on CUDA kernels, GPU programming languages, PyTorch, distributed training, and inference.
+
 ## Repository Map
 
 - `cuda-kernels/`: handwritten CUDA kernels for reduce, softmax, elementwise, GEMV, indexing, atomic add, upsampling, and linear attention.

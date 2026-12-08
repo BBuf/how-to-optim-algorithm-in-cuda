@@ -1,5 +1,7 @@
 # cutlass
 
+可对照阅读[CuTe 的线程映射、ldmatrix 和 Blackwell 上的 GEMM](../RESOURCES.md#cute-布局与-tensor-core)。
+
 CUTLASS / CuTe DSL 学习笔记与代码实现。
 
 ## 目录结构

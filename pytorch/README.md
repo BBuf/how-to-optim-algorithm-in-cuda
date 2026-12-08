@@ -1,5 +1,7 @@
 # pytorch
 
+可对照阅读[CUDA stream、显存快照和 CUDA Graph Trees](../RESOURCES.md#pytorch-的执行和显存)。
+
 PyTorch 相关技术博客翻译与代码实现。
 
 ## 目录结构

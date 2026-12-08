@@ -1,5 +1,7 @@
 # Triton 学习笔记
 
+可对照阅读[从 Triton IR 到 GPU kernel 的实现与调优](../RESOURCES.md#triton-与-gpu-算子-dsl)。
+
 ## 目录结构
 
 ```
