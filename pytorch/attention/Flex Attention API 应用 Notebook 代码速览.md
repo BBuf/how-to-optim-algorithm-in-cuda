@@ -26,6 +26,30 @@
 
 FlexAttention API 允许用户在Fused Scaled Dot Product Attention Kernel中指定对注意力分数的自定义修改。这使得各种注意力模式和偏置能够高效地实现，并具有潜在的运行时和内存节省。API 还将根据用户定义的修改生成融合的反向kernel。
 
+## 先在 CPU 核对滑窗的边界
+
+`mask_mod(b,h,q,k)` 的布尔值表示当前 query 能否看到该 key。把「含自身，窗口长度 3」写成 `k <= q` 和 `q - k < 3`，每行可见列数是 1、2、3、3……。若把第二个判断写成 `<= 3`，长度足够时每行会多放进一个 key。先检查逻辑掩码，再把同一谓词构造成 BlockMask，能把谓词出错与分块元数据的使用问题分开。
+
+```python
+import torch
+from torch.nn.attention.flex_attention import create_block_mask, create_mask, flex_attention
+
+def window(b, h, q, k):
+    return (k <= q) & (q - k < 3)
+
+torch.manual_seed(0)
+q, k, v = [torch.randn(1, 1, 7, 8) for _ in range(3)]
+mask = create_mask(window, 1, 1, 7, 7, device="cpu")
+blocks = create_block_mask(window, 1, 1, 7, 7, device="cpu")
+actual = flex_attention(q, k, v, block_mask=blocks)
+expected = torch.nn.functional.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+assert mask[0, 0].sum(dim=-1).tolist() == [1, 2, 3, 3, 3, 3, 3]
+torch.testing.assert_close(actual, expected)
+```
+
+这里用 7 个 token 是为了肉眼核对边界；实际 kernel 能否借 block sparsity 加速，取决于序列长度、块尺寸与整块能否跳过。块只要含有有效元素就可能被访问，其中的部分屏蔽仍由谓词处理。[上游 create_mask / create_block_mask](https://github.com/pytorch/pytorch/blob/61724e7275fb7bb54034ef88d38bf19b0b5ae2e0/torch/nn/attention/flex_attention.py)
+
+
 ## 设置
 首先，让我们导入必要的库并设置我们的环境。
 
