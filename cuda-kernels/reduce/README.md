@@ -12,7 +12,11 @@
 
 NVIDIA A100-PCIE-40GB , 峰值带宽在 1555 GB/s , CUDA版本为11.8.
 
-### 重跑 reduce_v8 时怎样对账带宽
+### GB300 logical traffic
+
+![Two GB300 kernel launches read and write 134,227,460 logical bytes in total.](gb300-logical-traffic.png)
+
+重跑 reduce_v8 时怎样对账带宽
 
 在本目录编译当前示例，用 Nsight Systems 记录 CUDA kernel 的执行，再读摘要。同名的两次 launch 会聚合到一行；在 GUI 的 CUDA GPU 时间线上可按 launch 顺序区分。这里无需开启设备级周期采样。
 
@@ -523,8 +527,8 @@ profile结果：
 
 ## PyTorch Block Reduce
 
-接下来我们介绍一下 PyTorch 的 Block Reduce 方案，https://zhuanlan.zhihu.com/p/584936904 这篇文章介绍得比较详细。我在 https://github.com/BBuf/how-to-optim-algorithm-in-cuda/blob/master/reduce/pytorch_block_reduce.cu 这里也整理一些方便理解的注释。
-总的来说就是利用 warp 原语 `__shfl_down_sync` 来对一个warp内的val进行规约求和。可以单独编译的.cu文件实现在：https://github.com/BBuf/how-to-optim-algorithm-in-cuda/blob/master/reduce/reduce_v7_shfl_down_sync.cu 。我们贴一下c++的实现：
+接下来我们介绍一下 PyTorch 的 Block Reduce 方案，https://zhuanlan.zhihu.com/p/584936904 这篇文章介绍得比较详细。我在 [pytorch_block_reduce.cu](pytorch_block_reduce.cu) 这里也整理一些方便理解的注释。
+总的来说就是利用 warp 原语 `__shfl_down_sync` 来对一个warp内的val进行规约求和。可以单独编译的.cu文件实现在：[reduce_v7_shfl_down_sync.cu](reduce_v7_shfl_down_sync.cu) 。我们贴一下c++的实现：
 
 ```c++
 #define N 32*1024*1024
@@ -733,7 +737,7 @@ profile结果：
 
 并且最终的Kernel带宽利用率为 73 / 86.4 = 84.5% ，和我在A100上的reduce_v6_multi_add kernel的测试结果基本相当。
 
-后续我再换个gpu试一试，把数据同步到这里：https://github.com/BBuf/how-to-optim-algorithm-in-cuda/blob/master/reduce/README.md
+后续我再换个gpu试一试，把数据同步到这里：[本篇笔记](README.md)
 
 ## 参考
 

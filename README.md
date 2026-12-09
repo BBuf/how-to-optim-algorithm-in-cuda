@@ -1,23 +1,37 @@
-# how-to-optim-algorithm-in-cuda
+# CUDA kernel and inference notes
 
-CUDA, GPU kernel, and AI infrastructure optimization notes.
+- **[Run a reduction kernel](cuda-kernels/reduce/reduce_v8_shfl_down_sync_pack.cu).** Build the packed-load version and check its result against a CPU sum, including the scalar tail.
+- **[Trace a precision issue in RMSNorm](large-language-model/kernels/RMSNorm%E7%9A%84%E7%B2%BE%E5%BA%A6%E9%99%B7%E9%98%B1%EF%BC%9A%E8%AE%B0%E4%B8%80%E6%AC%A1LLM%E6%8E%A8%E7%90%86%E7%B2%BE%E5%BA%A6%E8%B0%83%E6%9F%A5.md).** Follow an LLM inference discrepancy from the output back to the computation. More cases live in the [inference notebook](large-language-model/README.md).
+- **[Find a paper or engineering blog](RESOURCES.md).** Browse the annotated reading list on CuTe, Triton, PTX, PyTorch, distributed training and inference.
 
-This repository collects hands-on CUDA kernels, CUTLASS/CuTe notes, Triton examples, PTX ISA notes, PyTorch internals notes, and LLM inference/training optimization material. It is one of my main public study and engineering notebooks for GPU systems work.
+## Follow a reduction from v0 to v8
 
-The [annotated reading list](RESOURCES.md) collects original engineering blogs and Chinese study notes on CUDA kernels, GPU programming languages, PyTorch, distributed training, and inference.
+![Nine A100 kernel timings, from the baseline at 990.66 microseconds to v8 at 99.71 microseconds.](cuda-kernels/reduce/a100-kernel-times.png)
+
+The original experiment profiled nine kernel variants on an A100 PCIe 40 GB with CUDA 11.8. Read the [step-by-step analysis and full table](cuda-kernels/reduce/README.md) to see which changes shortened kernel time and how bandwidth utilization moved.
+
+On a CUDA machine, run the current v8 example from the repository root. An input of 513 tests the scalar tail in both launches.
+
+```sh
+nvcc -O3 -arch=native cuda-kernels/reduce/reduce_v8_shfl_down_sync_pack.cu -o v8
+./v8 513
+```
+
+A separate [GB300 byte-accounting example](cuda-kernels/reduce/README.md#gb300-logical-traffic) follows the two launches in Nsight Systems and counts every partial sum read and written.
 
 ## Repository Map
 
-- `cuda-kernels/`: handwritten CUDA kernels for reduce, softmax, elementwise, GEMV, indexing, atomic add, upsampling, and linear attention.
-- `cuda-mode/`: notes and code from the CUDA-MODE lecture series.
-- `cutlass/`: CUTLASS and CuTe DSL notes, including GEMM, TMA, WGMMA, swizzling, and instruction-level material.
-- `triton/`: Triton kernels, PyTorch interop examples, and meetup notes.
-- `large-language-model/`: LLM serving, training, and systems optimization notes.
-- `pytorch/`: PyTorch internals and CUDA-related notes.
-- `papers/`: GPU architecture and ML systems paper notes.
-- `ptx-isa/`: PTX ISA study notes.
-- `tools/`: small helper scripts.
-- `deprecated/`: older material kept for reference.
+- [`cuda-kernels/`](cuda-kernels/) — handwritten CUDA kernels for reduce, softmax, elementwise, GEMV, indexing, atomic add, upsampling, and linear attention.
+- [`cuda-mode/`](cuda-mode/) — notes and code from the CUDA-MODE lecture series.
+- [`cutlass/`](cutlass/) — CUTLASS and CuTe DSL notes, including GEMM, TMA, WGMMA, swizzling, and instruction-level material.
+- [`triton/`](triton/) — Triton kernels, PyTorch interop examples, and meetup notes.
+- [`large-language-model/`](large-language-model/) — LLM serving, training, and systems optimization notes.
+- [`pytorch/`](pytorch/) — PyTorch internals and CUDA-related notes.
+- [`papers/`](papers/) — GPU architecture and ML systems paper notes.
+- [`ptx-isa/`](ptx-isa/) — PTX ISA study notes.
+- [`tools/`](tools/) — small helper scripts.
+- [`ml-engineering/`](ml-engineering/) — system debugging, benchmarks and distributed training.
+- [`deprecated/`](deprecated/) — older material kept for reference.
 
 ## Related Repositories
 
