@@ -161,6 +161,15 @@ GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor C
 
 #### CUDA 相关博客
 
+##### CUDA 编程与 GPU 架构早期文章（2016–2020）
+
+- 2016 · 虫子君　从控制单元、寄存器和执行单元的面积分配出发，解释 CPU 如何压低单线程延迟，GPU 如何通过大量线程和合并访问提高吞吐。[知乎回答：CPU 和 GPU 的区别是什么？](https://www.zhihu.com/question/19903344/answer/96081382)
+- 2018 · 小小将　按当时的 CUDA 9 环境，从向量相加写到二维矩阵乘。对照 kernel 启动、主机和设备的数据搬运、统一内存与正确性检查。[CUDA 编程入门极简教程](https://zhuanlan.zhihu.com/p/34587739)
+- 2018 · 小沙　用 TensorFlow 1.x 的 RunMetadata 和 Timeline 区分算子执行时间与相邻步骤之间的空隙，再用 profiler 分析特定节点的时间和内存。[TensorFlow 的模型性能分析工具 Profiler](https://zhuanlan.zhihu.com/p/40156908)
+- 2019 · cliniNLPer　把 grid、block、thread 的二维坐标换算成线性下标，再回到 SM 与寄存器、共享内存，梳理硬件与编程模型的对应关系。[GPU 中的几个基本概念](https://zhuanlan.zhihu.com/p/53763285)
+- 2020 · 凌霄　从独显与集显的内存连接方式解释不同存储空间的可见范围；读到着色器一节时，作者单列了自己的推测。[GPU 存储结构概述](https://zhuanlan.zhihu.com/p/108019839)
+- 2020 · JamesFreeman、marsggbo　前者按架构支持、编译器和计算库比较当时的 CUDA 8、9、10；后者解释为什么 `nvcc` 与 `nvidia-smi` 可能显示不同版本，并区分 driver API 与 runtime API。[知乎回答：CUDA 各版本之间有什么区别？](https://www.zhihu.com/question/275575243/answer/1166786819) · [显卡驱动、nvcc、CUDA Toolkit 和 cuDNN 到底是什么？](https://zhuanlan.zhihu.com/p/91334380)
+
 ##### CUDA 计时与访存
 
 - 2023-03 · Lawrence Atkins、David MacLeod　从一次错误的主机计时开始，逐个加入 CUDA event、预热、固定时钟和冷缓存，解释同一段代码为何会测出不同时间。[How to Accurately Time CUDA Kernels in Pytorch](https://blog.speechmatics.com/cuda-timings)
@@ -170,6 +179,16 @@ GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor C
 - 2025-12 · QZero　接着上篇做一维、二维 block tiling。二维化后没有立刻提速的例子，适合练习用 bank conflict 解释实测结果。[手撕深度学习之 CUDA 矩阵乘法（下篇）](https://www.cnblogs.com/qzero233/p/19322474)
 - 2026-02 · Lei Mao　从标量和向量化 shared-memory 读写的对照实验出发，按一次事务涉及的 lane 判断 bank conflict。[CUDA Shared Memory Bank Conflict-Free Vectorized Access](https://leimao.github.io/blog/CUDA-Shared-Memory-Bank-Conflict-Free-Vectorized-Access/)
 - 2026-12 · Connor Pedersen、Matt Nightingale 等　从 tensor pipe 活跃程度和 SM 时钟估算 TFU，结合训练、推理等负载说明这项遥测指标与模型 MFU 的区别。[Measure GPU Compute Efficiency at Scale with NVIDIA Tensor Flop Utilization](https://developer.nvidia.com/blog/measure-gpu-compute-efficiency-at-scale-with-nvidia-tensor-flop-utilization/)
+
+- OneFlow　给定一个 kernel，怎样在增加并行度、减少最后一波空闲 SM 和摊薄每线程固定开销之间取舍？文中比较了多种启动配置。[如何设置 CUDA Kernel 中的 grid_size 和 block_size？](https://zhuanlan.zhihu.com/p/442304996)
+- Aalan　用线程步长和元素宽度推导几路冲突，再到 Nsight 或 VTune 中找对应计数器。[GPU shared local memory bank 冲突](https://zhuanlan.zhihu.com/p/668474624)
+- frankshi　从矩阵转置的朴素实现做起，比较 padding 和 XOR swizzle，证明改变列映射后仍能找回原元素。[CUDA shared memory 避免 bank conflict 的 swizzling 机制解析](https://zhuanlan.zhihu.com/p/4746910252)
+- 德布劳钦　从同一个 word 内多个线程访问不同字节的反例出发，把 multicast、swizzle 和 NCU 指标放在同一套地址计算里检查。[A Deep Dive into CUDA Shared Memory Bank Conflict](https://zhuanlan.zhihu.com/p/1990531281377833323)
+- xSKY、哈哈波　先理清 legacy default stream 与 per-thread default stream 的同步语义，再用不同主机内存分配方式观察拷贝是否阻塞。[CUDA stream behavior](https://zhuanlan.zhihu.com/p/681904382) · [CUDA 异步拷贝的隐式同步](https://zhuanlan.zhihu.com/p/1940771953817395871)
+- 贾大嘴　通过 PyTorch 小例子重现生产者和消费者位于不同 stream 时的竞争，比较 event、wait_stream 和显式同步放置的位置。[Torch CUDA stream 的同步问题](https://zhuanlan.zhihu.com/p/1911027037054931938)
+- Louis　按通信距离区分 shared memory、TMA、cluster、PCIe 和 NVLink-C2C，并列出各自对应的程序接口。[知乎回答：CPU 与 GPU 之间是如何通信的？](https://www.zhihu.com/question/22233341/answer/2072446815539139185)
+- Tim在路上　用 NVTX 将训练步骤映射到 Nsight Systems 时间线，对照数据集预取前后的 CPU 等待与 GPU 空隙。[使用 Nsight Profiling 工具对大模型进行性能调优](https://zhuanlan.zhihu.com/p/718956195)
+- yahah　同一个 elementwise add 逐版更换访存方式和工作分配，用 profiler 检查寄存器占用和最后一波 block 对耗时的影响。[elementwise 算子实现与优化（附 Nsight 分析）](https://zhuanlan.zhihu.com/p/1937260676918800921)
 
 ##### CuTe 布局与 Tensor Core
 
@@ -186,6 +205,16 @@ GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor C
 - 2026-08 · Colfax Research　承接上一篇，在同一张 RTX PRO 6000 上依次改 threadblock 顺序、epilogue 和 scale-factor 访存，比较不同矩阵尺寸下的收益。[Optimizing an NVFP4 Blockscaled GEMM on RTX PRO 6000 Blackwell GPU (SM120)](https://research.colfax-intl.com/optimizing-an-nvfp4-blockscaled-gemm-on-rtx-pro-6000-blackwell-gpu-sm120/)
 - 2026-11 · tom-jerr　用交互图切换 plain 与 swizzled 地址，跟踪谁提供地址、谁接收数据，最后得到具体的 Swizzle 模板参数。[从 Bank Conflict 到 CUTLASS Swizzle：推导 ldmatrix 的访存布局](https://tom-jerr.github.io/cuda/%E4%BB%8E-bank-conflict-%E5%88%B0-cutlass-swizzle%EF%BC%9A%E6%8E%A8%E5%AF%BC-ldmatrix-%E7%9A%84%E8%AE%BF%E5%AD%98%E5%B8%83%E5%B1%80)
 
+- reed　从 `ldmatrix` 看 CopyOperation、Traits、Atom 和 TiledCopy 各负责哪一层；接着计算同一矩阵经 XOR 映射后的 bank 编号。[CuTe 之 Copy 抽象](https://zhuanlan.zhihu.com/p/666232173) · [CuTe 之 Swizzle](https://zhuanlan.zhihu.com/p/671419093)
+- 竹熙佳处　用 thread/value 坐标推导每个线程搬哪几个元素，再将同一套索引方法用到乘法的 A、B、C fragments。[Tiled Copy](https://zhuanlan.zhihu.com/p/1930389542784964333) · [Tiled MMA](https://zhuanlan.zhihu.com/p/1937145378446226159)
+- 竹熙佳处　从 FlashAttention 两次矩阵乘之间的寄存器重排理解布局复合与求逆，再从 `local_tile` 回推 divide 拆出的各个坐标。[Layout Compose & Inverse](https://zhuanlan.zhihu.com/p/1962625273636845008) · [Layout Product & Divide](https://zhuanlan.zhihu.com/p/1971945267294111573)
+- 竹熙佳处　给定同样的 MMA atom，改动 `permutationMNK` 后，查看各线程寄存器里 C 矩阵元素的位置如何变化。[Tiled MMA 的 permutationMNK 参数](https://zhuanlan.zhihu.com/p/1973526710105419953)
+- reed、竹熙佳处　先手算事务型 barrier 的状态，再顺着 `make_tma_copy` 和多级流水的 phase 翻转，看生产者、消费者各在等待什么。[Hopper MBarrier](https://zhuanlan.zhihu.com/p/1962636004235153810) · [TMA Copy](https://zhuanlan.zhihu.com/p/2003198909405763007) · [Async Pipeline](https://zhuanlan.zhihu.com/p/2024832248386528275)
+- reed　以 TMA 和普通线程通过不同 proxy 访问同一块内存为例，区分线程间同步和跨 proxy 的数据可见性。[GPU 内存模型之 Proxy](https://zhuanlan.zhihu.com/p/2080760925481592736)
+- 赵尚春　由单 SM 的 MMA 与 TMEM 累加器读到双 SM 协作；第二篇专门画出 CTA 对、TMA multicast 接收者和各自的同步掩码。[基于 CuTe 和 CUTLASS 的 Blackwell Tensor Core 编程](https://zhuanlan.zhihu.com/p/2008547341972574634) · [使用线程块 cluster 的 Blackwell GEMM](https://zhuanlan.zhihu.com/p/2007758781354897660)
+- CalebDu、赵尚春　先看 Blackwell GEMM 中哪些 warp 负责调度、加载、乘加与写回，再跟着 GTC 教程比较多级流水与动态调度的实现。[WarpSpecialization for Blackwell](https://zhuanlan.zhihu.com/p/1941232816185644696) · [GTC 2026 的 CUTLASS Python GEMM 分析](https://zhuanlan.zhihu.com/p/2052843307584295385)
+- reed　用冷 HBM 访问的延迟分布区分本地与远端 die，再改变 SM 和数据的对应关系测带宽。文中单列了实验方法的适用边界。[Blackwell 双 die 拓扑与跨 die 访存代价](https://zhuanlan.zhihu.com/p/2051639750541546085)
+
 ##### Triton 与 GPU 算子 DSL
 
 - 2022-11 · Superjomn　迁移参与者用当时的 GEMM 和逐级 IR 说明 TritonGPU 为什么需要 layout，以及 convert_layout 消除和软件流水线做了哪些事。[OpenAI/Triton MLIR 迁移工作简介](https://superjomn.github.io/posts/triton-mlir-publish/)
@@ -196,11 +225,20 @@ GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor C
 - 2026-12 · Meta、AMD 的 TLX.ops 开发者　同一篇里有 Blackwell 和 MI350X 的 GEMM，可对照 TMEM 交接、CLC 调度与 AMD 的分 wave 流水线。[TLX.ops：Bridging Kernel Research and Real-World Performance](https://pytorch.org/blog/tlx-ops-bridging-kernel-research-and-real-world-performance/)
 - 2026-12 · Dheemanth Manur 等　以 cuFFTDx 为例，在 CUDA 13.5 的预览接口里从 tile kernel 调 SIMT 库，明确 tile 形状和 warp 数的约束。[Combine Tile Code and SIMT Library Calls in One Kernel with NVIDIA CUDA Tile](https://developer.nvidia.com/blog/combine-tile-code-and-simt-library-calls-in-one-kernel-with-nvidia-cuda-tile/)
 
+- DefTruth　从向量加法的 program ID、尾部 mask 和 PTX 入门，再用 fused softmax 对比多次读写与融合实现的访存量、寄存器用量和流水指令。[Triton Vector Add](https://zhuanlan.zhihu.com/p/1902778199261291694) · [Triton Fused Softmax：从 Python 源码到 PTX](https://zhuanlan.zhihu.com/p/1899562146477609112)
+- DefTruth　按已缓存和新输入 token 画出 prefill 的 tile 布局，对照 kernel 调用、Q 的行索引和尾块 mask。[vLLM Prefix Prefill Kernel](https://zhuanlan.zhihu.com/p/695799736)
+
 ##### PTX 指令与 kernel 启动
 
 - 2025-03 · Tony Scudiero、Jonathan Bentz　从 CUDA C++ 走到 PTX、cubin、fatbin，再看驱动选择机器码或 JIT 的条件，适合配合本仓 PTX ISA 笔记。[Understanding PTX, the Assembly Language of CUDA GPU Computing](https://developer.nvidia.com/blog/understanding-ptx-the-assembly-language-of-cuda-gpu-computing/)
 - 2025-07 · Jonathan Bentz、Tony Scudiero　在融合 GEMM、top-k 和 softmax 的 CUTLASS 示例里移除一处内联 PTX，比较生成指令和运行结果。[Advanced NVIDIA CUDA Kernel Optimization Techniques：Handwritten PTX](https://developer.nvidia.com/blog/advanced-nvidia-cuda-kernel-optimization-techniques-handwritten-ptx/)
 - 2026-06 · 杨轶凡（中文版）　用前后相依的两次计算解释启动和等待应该放在哪儿，再讨论 profiler 里怎样识别重叠。[使用 Programmatic Dependent Launch (PDL) 降低端到端延迟](https://yang-yifan.github.io/blogs/pdl/pdl_cn.html)
+
+- reed　从舍入和非正规数读到 FMA、低精度与转换指令；整数篇从符号扩展和移位读到整数乘加与点积。[浮点运算](https://zhuanlan.zhihu.com/p/695667044) · [整数运算](https://zhuanlan.zhihu.com/p/700921948)
+- reed　将 POPC、PRMT、LOP3 等按位操作与 warp 协作的 SHFL、MMA、uniform 指令分开读，再看分支、函数调用和原子更新。[比特和逻辑操作](https://zhuanlan.zhihu.com/p/712356884) · [Warp 级和 Uniform 操作](https://zhuanlan.zhihu.com/p/712357647) · [程序控制和原子操作](https://zhuanlan.zhihu.com/p/712357443)
+- DefTruth　先按字节手算 `prmt` 的选择器，或为 `lop3` 写出三输入真值表，再回到量化 kernel 的内联 PTX。[PRMT 通用模式](https://zhuanlan.zhihu.com/p/660630414) · [LOP3 指令详解](https://zhuanlan.zhihu.com/p/659741469)
+- DefTruth　顺着 FasterTransformer 的实际代码读取交织的低比特权重，对比 FP16、BF16 两条输出路径如何重排字节、还原数值。[WINT8/4：PRMT 与 FasterTransformer](https://zhuanlan.zhihu.com/p/657070837) · [INT8 转 BF16](https://zhuanlan.zhihu.com/p/657073159) · [INT4 转 FP16/BF16](https://zhuanlan.zhihu.com/p/657073857)
+- NVIDIA 英伟达中国　在浮点加法不满足结合律的前提下，对比 CUB DeviceReduce 的三种确定性设置，检查同卡重复运行、跨 GPU 一致性和性能之间的取舍。[控制 NVIDIA CCCL 中的浮点确定性](https://zhuanlan.zhihu.com/p/2020143292784849066)
 
 ##### 架构与编译论文
 
@@ -437,6 +475,12 @@ GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor C
 - 2023-12 · Aaron Shi、Zachary DeVito　承接前篇，用 callback 保留张量的例子解释锯齿形显存曲线，再用引用环检测器找到对象链。[Understanding GPU Memory 2：Finding and Removing Reference Cycles](https://pytorch.org/blog/understanding-gpu-memory-2/)
 - 2025-12 · Fei Kong　从 Inductor 分区、捕获和回放跟到 CUDA Graph Trees，用 allocator 状态解释分支间共享内存池的条件。[How CUDA Graph Works in torch.compile](https://fkong.tech/posts/2025-12-23-cuda-graph-in-torch-compile/)
 
+##### 训练算子的 CUDA 实现
+
+- 紫气东来　用 CPU 参考实现检查 LayerNorm 前向与反向，再比较 shared memory、cooperative groups 与 block reduce 各自适合的归约位置。[LayerNorm 算子的 CUDA 实现与优化](https://zhuanlan.zhihu.com/p/694974164)
+- 紫气东来　分别实现权重与优化器状态的逐元素更新、GELU 与残差连接，以及从 token ID 查表到词表输出的路径。[AdamW 的 CUDA 实现](https://zhuanlan.zhihu.com/p/695611950) · [激活函数与残差连接](https://zhuanlan.zhihu.com/p/695703671) · [Embedding 与 LM Head](https://zhuanlan.zhihu.com/p/695785781)
+- 紫气东来　从 CPU attention 写到 cuBLAS、online softmax 与半精度前向；下篇给出 cuDNN 前向与手写反向，并将各实现接回 Transformer 训练循环。[Self-attention 的 CUDA 实现（上）](https://zhuanlan.zhihu.com/p/695898274) · [下篇](https://zhuanlan.zhihu.com/p/696197013) · [使用 CUDA 实现 Transformer](https://zhuanlan.zhihu.com/p/694416583)
+
 ##### Attention 与 MoE
 
 - 2024-06 · Brian Chu 等　沿 MegaBlocks 的 dropless 路径读专家并行，再看它怎样配合 FSDP 分片、通信和分布式 checkpoint。[Training MoEs at Scale with PyTorch](https://pytorch.org/blog/training-moes/)
@@ -444,6 +488,11 @@ GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor C
 - 2025-08 · Less Wright、Adnan Hoque、Garrett Goon　把多个专家的小 GEMM 收进同一持久化 kernel，再看 tile 发射顺序为何改变 L2 中的权重复用。[Accelerating MoE’s with a Triton Persistent Cache-Aware Grouped GEMM Kernel](https://pytorch.org/blog/accelerating-moes-with-a-triton-persistent-cache-aware-grouped-gemm-kernel/)
 - 2026-06 · Charles Frye、Timothy Feng、David Wang　作者按上游 PR 解释短 query、KV 分页和不规则 GQA 头数各浪费了哪些工作，每处优化都有对应输入形状。[Making FlashAttention-4 Faster for Inference](https://modal.com/blog/flash-attention-4-faster)
 - 2026-06 · NVIDIA Team　从每个 rank 实收的 token 数出发，比较调度共享专家和在冗余专家副本间分流各能缓解哪一种不均衡。[Improving DeepEP MoE Load Balance in SGLang with Waterfill and LPLB](https://www.lmsys.org/blog/2026-06-26-waterfill-lplb)
+
+- DefTruth、weishengying　先从分块归并推导 FlashAttention 的读写量与归一化公式，再对照 tiny-flash-attention 的 CuTe fragment 排布和 MMA 调用。[从 Online Softmax 到 FlashAttention](https://zhuanlan.zhihu.com/p/668888063) · [FlashAttention 笔记](https://zhuanlan.zhihu.com/p/708867810)
+- DefTruth　一篇沿 KV 序列拆 decode，再合并各分块结果；另一篇针对大 head dimension 沿 D 维继续切分，并列出不同形状的性能与精度结果。[FlashDecoding / FlashDecoding++](https://zhuanlan.zhihu.com/p/696075602) · [FFPA 的 Split-D 设计](https://zhuanlan.zhihu.com/p/13975660308)
+- DefTruth　用不同 ONNX attention 图触发或错过 TensorRT 9.2 的 MHA 匹配，再对照 Myelin 与 FA2 的 Nsight 时间线。[TensorRT 9.2 MHA/Myelin 与 FlashAttention-2 的 profile](https://zhuanlan.zhihu.com/p/678873216)
+- reed　从 attention sink 推导 FP8 下 P 矩阵的误差来源，比较逆序遍历和不同缩放因子的数值实验。[FP8 Attention 中的精度优化](https://zhuanlan.zhihu.com/p/2038747362596737621)
 
 ##### 多卡通信
 
