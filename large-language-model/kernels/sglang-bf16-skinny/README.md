@@ -36,6 +36,10 @@
 
 在这次 M=1 的 QKV graph 测量里，默认库 kernel 快了 2.42 µs。M=2 时两个后端发射同名 kernel，eager 差 2.45 µs，而 graph 回放只差 0.11 µs。评估新的 skinny-GEMM 分支时，可以拿这两个投影按 M 对比相同执行模式下的 library kernel；是否采用 Triton 或 CUTLASS 仍要由候选实现在同样形状下的误差和耗时决定。这些数据覆盖单张 H200 上的一层投影，模型端到端延迟还取决于其他层、调度和实际批次。[auto graph 记录](data/auto-graph.csv) · [gemv graph 记录](data/gemv-graph.csv)
 
+![H200 上 QKV 和 gate/up 在 auto 与 gemv 设置下的延迟，中位数单位为微秒](latency.png)
+
+上排画出 eager 的全部 192 个 M，下排只标出实测的 7 个 CUDA Graph 形状，横轴为对数刻度。图例表示后端设置，实际命中的 GPU kernel 名保存在对应的 CSV。安装 Matplotlib 后，在本目录运行 `python plot.py` 即可从原始数据重画。
+
 ## 正确性和复现
 
 在合成随机 BF16 激活、权重上测量，固定种子 42，无 bias，权重连续且不求梯度。所有结果逐元素对照相同 BF16 输入转为 FP32 后的矩阵乘，FP32 采用 `highest` 精度，输出需为 BF16，容差为 `rtol=0.01, atol=0.005`。768 个 eager 记录和 28 个 graph 记录均通过，最大绝对误差为 0.015607，最大的相对 L2 误差为 0.001716。每条记录保留这两种误差、kernel 名、五组原始均值和中位数。[实测脚本](sweep.py)
