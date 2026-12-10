@@ -12,6 +12,29 @@
 
 NVIDIA A100-PCIE-40GB , 峰值带宽在 1555 GB/s , CUDA版本为11.8.
 
+### H200 reduction benchmark
+
+同样的 33,554,432 个 FP32 元素，第一轮产生部分和、完整规约产生一个标量，两种计时回答不同的问题。下表在一张 NVIDIA H200 上使用现有 v0、v8 kernel 和 CUB 的 `DeviceReduce::Sum`。驱动 595.71.05，NVCC 13.0.88，CUB 3.0.1。编译命令中的 `-arch=native` 在这张卡上选择 SM90。
+
+| 操作 | 输出个数 | 7 组均值的中位数（µs） |
+| --- | ---: | ---: |
+| v0 第一轮 | 131,072 | 317.31 |
+| v8 第一轮 | 1,056 | 34.84 |
+| v0 完整规约 | 1 | 327.53 |
+| v8 完整规约 | 1 | 37.70 |
+| CUB 完整规约 | 1 | 36.37 |
+
+每组在默认 stream 的一对 CUDA events 之间执行 50 次相同操作，先预热 10 次。输入、CUB 临时存储和输出预先分配；在计时前把输出复制回主机核对总和。输入是重复的 `-6,…,6`，用 64 位整数在 CPU 累加得到 `-11`。第一轮的检查在 CPU 上把所有部分和相加。v0 完整规约按 131072 → 512 → 2 → 1 写回；最后两个部分和后面预留零，供原示例中的整块加载读取。v8 完整规约调用原 kernel 两次。这里的 CUB 时间包含完整的设备规约调用。[原始 35 组记录](h200.csv) · [计时和检查代码](compare.cu)
+
+在本目录编译，两份原示例的 main 在编译时改名，比较程序直接调用原 kernel。
+
+```sh
+nvcc -O3 -arch=native -dc -Dmain=demo_v0 reduce_v0_baseline.cu -o /tmp/reduce-v0.o
+nvcc -O3 -arch=native -dc -Dmain=demo_v8 reduce_v8_shfl_down_sync_pack.cu -o /tmp/reduce-v8.o
+nvcc -O3 -std=c++17 -arch=native compare.cu /tmp/reduce-v0.o /tmp/reduce-v8.o -o /tmp/compare-reduce
+/tmp/compare-reduce
+```
+
 ### GB300 logical traffic
 
 ![Two GB300 kernel launches read and write 134,227,460 logical bytes in total.](gb300-logical-traffic.png)

@@ -1,0 +1,20 @@
+{
+  "torch": "2.14.1+cu130",
+  "cuda": "13.0",
+  "sglang_distribution": "0.0.0.dev1+g3079fec21",
+  "source_sha256": "69ceecffc0584079a8f00edccb0726e71f56c5ede11ab4939c1032e4cb1a0884",
+  "config_sha256": "f7c4eadfbbf522470667b797a3c89be2524832d2d599797248dc304fff447c30",
+  "device": "NVIDIA H200",
+  "capability": [
+    9,
+    0
+  ],
+  "driver": "595.71.05",
+  "backend": "auto",
+  "resolved_backend": "auto",
+  "cuda_graph": false,
+  "batches": 5,
+  "repetitions": 20,
+  "warmup": 10,
+  "seed": 42
+}

@@ -26,6 +26,7 @@ large-language-model/
 <details>
 <summary>Attention 与算子</summary>
 
+- [H200 上 SGLang BF16 skinny projection 在 M=1…192 的实测](kernels/sglang-bf16-skinny/)
 - [了解下 FlashInfer SKILLS 写法](flash-attention/了解下%20FlashInfer%20SKILLS%20写法.md)
 - [梳理下Flash Attention的dispatch逻辑](flash-attention/梳理下Flash%20Attention的dispatch逻辑.md)
 - [Fused AllGather_MatMul Triton工程实现](kernels/Fused%20AllGather_MatMul%20Triton工程实现.md)
