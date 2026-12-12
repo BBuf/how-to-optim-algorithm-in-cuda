@@ -1,0 +1,26 @@
+name: H200 archive
+on:
+  pull_request:
+    paths:
+      - 'large-language-model/kernels/sglang-bf16-skinny/**'
+      - '.github/workflows/h200-replay.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'large-language-model/kernels/sglang-bf16-skinny/**'
+      - '.github/workflows/h200-replay.yml'
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: large-language-model/kernels/sglang-bf16-skinny
+      - working-directory: large-language-model/kernels/sglang-bf16-skinny
+        run: |
+          python3 audit.py
+          python3 test_audit.py
