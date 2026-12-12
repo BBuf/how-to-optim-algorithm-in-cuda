@@ -60,3 +60,100 @@ for row in csv.DictReader((data / "gemv.csv").open()):
         print(row["projection"], row["m"], row["route"], row["cuda_kernel_names"])
 PY
 ```
+
+## 三个可复算的问题
+
+下面的例子只需 Python 3 标准库。前两个是算例，第三个读取仓库的 H200 计时数据。可以先写下预测，再从仓库根目录运行。
+
+### 1. FP4 矩阵的输入要搬多少字节
+
+按[CuTe DSL 的 NVFP4 示例](../RESOURCES.md#cute-dsl-与-blackwell-流水线)找出 `ab_dtype`、`sf_dtype`、`sf_vec_size`。把 A 看成 M 行，每行 K 个值，B 看成 N 行，每行 K 个值。每个值占 4 位，沿 K 每 16 个值共享一个 8 位 scale。先计算一次矩阵乘的两份输入中有多少有效数据。
+
+```sh
+python3 - <<'PY'
+M, N, K = 128, 256, 1024
+group = 16
+assert K % group == 0
+for label, rows in (("A", M), ("B", N), ("A+B", M + N)):
+    values = rows * K // 2
+    scales = rows * (K // group)
+    print(label, values, scales, values + scales, f"{scales / values:.1%}")
+PY
+```
+
+| 输入 | FP4 数据（字节） | 块缩放因子（字节） | 合计（字节） |
+| --- | ---: | ---: | ---: |
+| A | 65536 | 8192 | 73728 |
+| B | 131072 | 16384 | 147456 |
+| A+B | 196608 | 24576 | 221184 |
+
+缩放因子使两份 FP4 数据的字节数增加 12.5%。这一步只统计数值和块缩放因子，未计输出、布局填充或额外的全局缩放因子。沿 [Triton 和 Gluon 教程](../RESOURCES.md#triton-与-gluon-的调度实验)再看两次布局变化。先找出哪个维度被打包成连续加载，再追踪 scale 进入 TMEM 的位置。要估算真实 HBM 流量，还需要根据实际访存指令、重复加载和缓存命中情况核实。
+
+### 2. 每步都选四个专家，搬运次数会一样吗
+
+读 [Paged Experts 和 MegaMoE](../RESOURCES.md#moe-权重与通信)时，分别数每步访问了多少个不同专家，以及其中有多少个已经驻留。设一层有 8 个专家，GPU 有 4 个空槽，每步访问 4 个不同专家，权重只读，每个专家大小相同。这样每步结束时，槽位恰好装下这一步用过的专家，不需要假设淘汰策略。
+
+```sh
+python3 - <<'PY'
+for name, requests in {
+    "reuse": ["0123", "0123", "0123", "0123"],
+    "rotate": ["0123", "2345", "4567", "6701"],
+    "disjoint": ["0123", "4567", "0123", "4567"],
+}.items():
+    resident = set()
+    copies = []
+    for request in requests:
+        active = set(request)
+        assert len(active) == 4
+        copies.append(len(active - resident))
+        resident = active
+    print(name, copies, sum(copies))
+PY
+```
+
+第一次都要搬 4 份，四步累计分别为 4、10 和 16 份。若一次请求要用 6 个不同专家，4 个槽已无法同时容纳。回到原文的 *waves* 一节，看怎样拆分执行和合并输出。再看跨卡的 MegaMoE，查清 profiler 中搬运的是专家权重、路由后的激活，还是结果。不同对象经过的链路和数据量都可能不同。
+
+### 3. 多大差异值得继续测
+
+先看 [FlashInfer 的调优策略](../RESOURCES.md#推理性能分析)，再读仓库的 [SGLang 测量程序](../large-language-model/kernels/sglang-bf16-skinny/sweep.py)。同一种后端在 eager 和 CUDA Graph 中，事件包住的工作边界不同。这里只看 QKV 的两个形状，把两种运行方式分开比较。
+
+每个 `batch_i_us` 是一组调用的平均时间。先比较中位数，再看两边五组均值的取值范围是否重叠。这样能找出只看一个差值容易忽略的情形。
+
+```sh
+python3 - <<'PY'
+import csv
+import json
+from pathlib import Path
+from statistics import median
+
+data = Path("large-language-model/kernels/sglang-bf16-skinny/data")
+
+def sample(stem, m):
+    with (data / f"{stem}.csv").open() as handle:
+        row, = (r for r in csv.DictReader(handle)
+                if (r["projection"], r["m"], r["n"], r["k"]) ==
+                   ("qkv", str(m), "6144", "4096"))
+    times = [float(row[f"batch_{i}_us"]) for i in range(1, 6)]
+    return times, json.loads(row["cuda_kernel_names"])
+
+for mode, suffix in (("eager", ""), ("graph", "-graph")):
+    for m in (1, 2):
+        a, ka = sample("auto" + suffix, m)
+        b, kb = sample("gemv" + suffix, m)
+        overlap = max(min(a), min(b)) <= min(max(a), max(b))
+        print(mode, m, f"{median(b) - median(a):+.2f}",
+              f"[{min(a):.2f}, {max(a):.2f}]", f"[{min(b):.2f}, {max(b):.2f}]",
+              "overlap", overlap, "same kernel names", ka == kb)
+PY
+```
+
+| H200 存档 | M | auto 范围（µs） | gemv 范围（µs） | 中位数差值（µs） | 范围重叠 | kernel 名称相同 |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| eager | 1 | 15.57–16.03 | 15.71–17.21 | +0.36 | 是 | 否 |
+| eager | 2 | 15.84–16.44 | 18.48–19.48 | +2.45 | 否 | 是 |
+| CUDA Graph | 1 | 14.05–14.39 | 16.19–16.68 | +2.42 | 否 | 否 |
+| CUDA Graph | 2 | 14.66–14.84 | 14.81–14.94 | +0.11 | 是 | 是 |
+
+差值按 `gemv − auto` 计算，正数表示这次测量里 `gemv` 耗时更长。M=1 换了 kernel 名称，eager 的两组范围却有重叠。M=2 名称相同，eager 的范围分开，图回放下又有重叠。
+
+五组均值的取值范围只能描述这份[存档](../large-language-model/kernels/sglang-bf16-skinny/)，不足以判断统计显著性或解释原因。下一轮可以固定输入和流，交错运行两个后端，记录每轮时钟和 launch 参数，再用独立的时间线检查 eager 调用之间有没有空隙。两边各自的第一组均值并非同一次配对实验，不能把组号相同当成测量时刻相同。

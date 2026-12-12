@@ -4,6 +4,8 @@
 
 带练习的学习路线　[访存与 profiling](cuda-kernels/learning-routes.md#访存与-profiling) · [CuTe 到 Tensor Core](cuda-kernels/learning-routes.md#cute-到-tensor-core) · [推理 kernel 实战](cuda-kernels/learning-routes.md#推理-kernel-实战)。
 
+从文章到数据　[CuTe DSL 与 Blackwell 流水线](#cute-dsl-与-blackwell-流水线) · [Triton 与 Gluon 的调度实验](#triton-与-gluon-的调度实验) · [推理性能分析](#推理性能分析) · [MoE 权重与通信](#moe-权重与通信) · [三个可复算的问题](cuda-kernels/learning-routes.md#三个可复算的问题)。
+
 GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor Core](#cute-布局与-tensor-core) · [Triton 与 GPU 算子 DSL](#triton-与-gpu-算子-dsl) · [PTX](#ptx-指令与-kernel-启动) · [论文](#架构与编译论文)。
 
 框架与模型　[PyTorch](#pytorch-的执行和显存) · [Attention 与 MoE](#attention-与-moe) · [多卡通信](#多卡通信) · [大模型和 AIGC](#大模型和aigc的演进记录) · [数据处理](#大模型数据处理) · [模型评测](#大模型评测)。
@@ -217,6 +219,17 @@ GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor C
 - CalebDu、赵尚春　先看 Blackwell GEMM 中哪些 warp 负责调度、加载、乘加与写回，再跟着 GTC 教程比较多级流水与动态调度的实现。[WarpSpecialization for Blackwell](https://zhuanlan.zhihu.com/p/1941232816185644696) · [GTC 2026 的 CUTLASS Python GEMM 分析](https://zhuanlan.zhihu.com/p/2052843307584295385)
 - reed　用冷 HBM 访问的延迟分布区分本地与远端 die，再改变 SM 和数据的对应关系测带宽。文中单列了实验方法的适用边界。[Blackwell 双 die 拓扑与跨 die 访存代价](https://zhuanlan.zhihu.com/p/2051639750541546085)
 
+##### CuTe DSL 与 Blackwell 流水线
+
+阅读下列 CUTLASS 示例时固定在同一个[源码版本](https://github.com/NVIDIA/cutlass/commit/4c307811cae344367ea98073ae871383bc20cc75)。先辨认每个阶段由谁写、由谁读，再比较调度。不同示例也会改变 tile 和 CTA 组织，直接相减耗时无法单独衡量一种技巧。
+
+- NVIDIA · [TMA 教程](https://github.com/NVIDIA/cutlass/blob/4c307811cae344367ea98073ae871383bc20cc75/examples/python/CuTeDSL/cute/blackwell/tutorial/tutorial_tma/README.md)　从 `tma_partition` 建立全局内存与共享内存的对应关系，再读 v1 和 v2 的转置，标出生产者可覆盖旧缓冲区的第一个时刻。该版本目录中包含 v0、v1、v2 三个脚本。
+- NVIDIA · [FP16 GEMM 0](https://github.com/NVIDIA/cutlass/blob/4c307811cae344367ea98073ae871383bc20cc75/examples/python/CuTeDSL/cute/blackwell/tutorial/tutorial_gemm/fp16_gemm_0.py)　沿 K 循环看 `prefetch_stages` 控制提前发起的加载，再追踪 TMEM 中的累加值怎样分块写回。先画一次迭代的数据依赖。
+- NVIDIA · [FP16 GEMM 3.1](https://github.com/NVIDIA/cutlass/blob/4c307811cae344367ea98073ae871383bc20cc75/examples/python/CuTeDSL/cute/blackwell/tutorial/tutorial_gemm/fp16_gemm_3_1.py)　将 TMA、MMA、epilogue 的 warp 编号填进上一步的图。注意默认启用双 CTA 指令，核对 cluster 形状以及输出块分工。
+- NVIDIA · [FP16 GEMM 6](https://github.com/NVIDIA/cutlass/blob/4c307811cae344367ea98073ae871383bc20cc75/examples/python/CuTeDSL/cute/blackwell/tutorial/tutorial_gemm/fp16_gemm_6.py)　拆开反量化和矩阵乘的依赖。找到允许后续 grid 提前启动的信号，以及读取前一 kernel 的结果前必须等待的位置。
+- 2026-03 · Colfax Research　从指令种类、K 方向的原子块大小和缩放向量长度推导需要几组 scale。对着 [Hardware-supported Block-scaling](https://research.colfax-intl.com/cutlass-tutorial-hardware-supported-block-scaling-with-nvidia-blackwell-gpus/) 读 NVIDIA 的 [NVFP4 GEMM 0](https://github.com/NVIDIA/cutlass/blob/4c307811cae344367ea98073ae871383bc20cc75/examples/python/CuTeDSL/cute/blackwell/tutorial/tutorial_gemm/nvfp4_gemm_0.py)，确认 4 位输入、8 位 scale 和输出的类型。
+- 2026-05 · Colfax Research　对比每个 CTA 只算一个 tile、静态持续执行和动态领取工作三种调度。观察最后一波工作不足时，哪些 CTA 能接手尚未启动的任务。[Dynamic Persistent Tile Scheduling with Cluster Launch Control](https://research.colfax-intl.com/dynamic-persistent-tile-scheduling-with-cluster-launch-control-clc-on-nvidia-blackwell-gpus/)
+
 ##### Triton 与 GPU 算子 DSL
 
 - 2022-11 · Superjomn　迁移参与者用当时的 GEMM 和逐级 IR 说明 TritonGPU 为什么需要 layout，以及 convert_layout 消除和软件流水线做了哪些事。[OpenAI/Triton MLIR 迁移工作简介](https://superjomn.github.io/posts/triton-mlir-publish/)
@@ -229,6 +242,16 @@ GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor C
 
 - DefTruth　从向量加法的 program ID、尾部 mask 和 PTX 入门，再用 fused softmax 对比多次读写与融合实现的访存量、寄存器用量和流水指令。[Triton Vector Add](https://zhuanlan.zhihu.com/p/1902778199261291694) · [Triton Fused Softmax：从 Python 源码到 PTX](https://zhuanlan.zhihu.com/p/1899562146477609112)
 - DefTruth　按已缓存和新输入 token 画出 prefill 的 tile 布局，对照 kernel 调用、Q 的行索引和尾块 mask。[vLLM Prefix Prefill Kernel](https://zhuanlan.zhihu.com/p/695799736)
+
+##### Triton 与 Gluon 的调度实验
+
+- 2026-01 · PyTorch　根据算子依赖划分 warp 的角色，再检查软件流水线的阶段、共享内存和寄存器约束。文中的路线图保留了当时的计划，实际行为以所用编译器生成的 IR 为准。[Warp Specialization in Triton](https://pytorch.org/blog/warp-specialization-in-triton-design-and-roadmap/)
+- 2026-05 · PyTorch　先算三段逐元素算子分别读写多少次全局内存，再与融合版本比较。用文末的方法打开生成代码，确认中间结果是否仍然落在显存里。[Why Is PyTorch Compile So Fast? Kernel Fusion](https://pytorch.org/blog/why-is-pytorch-compile-so-fast-kernel-fusion/)
+- 2026-05 · PyTorch　固定块大小给注意力前后向省掉了哪些状态？先看在线 softmax 和 LSE 的变化，再看 Blackwell 上不同 warp 怎样交接缓冲区。[TLX Block Attention](https://pytorch.org/blog/tlx-block-attention-a-warp-specialized-blackwell-kernel-for-fixed-block-sparse-self-attention/)
+- 2026-06 · PyTorch　沿 Qwen3 前向图找到被融合的归一化和 FP8 量化。比较自动调优、运行时分派、单个算子的收益与 vLLM 整体的结果。[Portable vLLM Model Inference Kernels in Helion](https://pytorch.org/blog/portable-vllm-model-inference-kernels-in-helion/)
+- Triton 教程 · [Block Scaled Matrix Multiplication](https://triton-lang.org/main/getting-started/tutorials/10-block-scaled-matmul.html)　从矩阵的逻辑行、K 分组和 scale 形状出发，解释为了连续加载为什么要重新排列物理存储。
+- Gluon 教程 · [第五代 Tensor Core](https://triton-lang.org/main/getting-started/tutorials/gluon/tcgen05.html) 和 [块缩放矩阵乘](https://triton-lang.org/main/getting-started/tutorials/gluon/tcgen05-mma-scaled.html)　先跟踪普通累加器的 TMEM 分配和同步，再检查缩放版本额外分配的两个 scale 张量。最后对照 [双 CTA 示例](https://triton-lang.org/main/getting-started/examples/gluon/2cta-block-scale-matmul.html)，画出协作计算一个输出 tile 时共享的操作数。
+- Gluon 教程 · [Persistent Kernels](https://triton-lang.org/main/getting-started/tutorials/gluon/persistence.html) 和 [Cluster Launch Control](https://triton-lang.org/main/getting-started/tutorials/gluon/cluster-launch-control.html)　用同一组输出 tile 坐标分别推演固定步长和动态调度。追踪 `clc.try_cancel` 的结果何时可读、失败后循环如何退出。
 
 ##### PTX 指令与 kernel 启动
 
@@ -488,6 +511,23 @@ GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor C
 - DefTruth　一篇沿 KV 序列拆 decode，再合并各分块结果；另一篇针对大 head dimension 沿 D 维继续切分，并列出不同形状的性能与精度结果。[FlashDecoding / FlashDecoding++](https://zhuanlan.zhihu.com/p/696075602) · [FFPA 的 Split-D 设计](https://zhuanlan.zhihu.com/p/13975660308)
 - DefTruth　用不同 ONNX attention 图触发或错过 TensorRT 9.2 的 MHA 匹配，再对照 Myelin 与 FA2 的 Nsight 时间线。[TensorRT 9.2 MHA/Myelin 与 FlashAttention-2 的 profile](https://zhuanlan.zhihu.com/p/678873216)
 - reed　从 attention sink 推导 FP8 下 P 矩阵的误差来源，比较逆序遍历和不同缩放因子的数值实验。[FP8 Attention 中的精度优化](https://zhuanlan.zhihu.com/p/2038747362596737621)
+
+##### 推理性能分析
+
+- 2026-02 · PyTorch　把 Mamba-2 中 SSD 的中间张量和多次 kernel 调用列出来，再追踪融合后还剩哪些瓶颈。对照文中 occupancy 分析和 vLLM 接入部分。[Accelerating Mamba2 with Kernel Fusion](https://pytorch.org/blog/accelerating-mamba2-with-kernel-fusion/)
+- 2026-03 · PyTorch　沿 `score_mod` 从 Python 走到 Inductor 生成的 CuTe DSL，再对照 FlashAttention-4 流水线里分数修改和掩码各自介入的位置。[FlexAttention + FlashAttention-4](https://pytorch.org/blog/flexattention-flashattention-4-fast-and-flexible/)
+- 2026-09 · FlashInfer　重点看 Autotuner v2。先写下服务实际使用 eager 还是 CUDA Graph，再决定候选 kernel 的计时方式。[Open Kernels and Smarter Autotuning](https://flashinfer.ai/2026/09/22/flashinfer-v07.html)
+- 2026-10 · LMSYS　把低延迟 decode 的时间拆到 kernel 启动、计算和集合通信。分开读 NVIDIA 与 AMD 的实现，找出各自如何减少启动次数或重叠通信。[SGLang Low-Latency Mode](https://www.lmsys.org/blog/2026-10-18-sglang-low-latency-mode/)
+- 2026-11 · 蚂蚁 AI Infra 团队　在 H200 上按顺序看 indexer 分数宽度、候选集和 epilogue 三处修改，再追踪预填充块增大时解码图要改哪些元数据。[DeepSeek-V4.1 on H200 with PD Disaggregation](https://www.lmsys.org/blog/2026-11-05-deepseek-v41-h200-pd-optimization/)
+- 2026-11 · LMSYS　拿 H20-3e 的独立实验做对照。追踪 FP8 indexer、预填充选取与写回融合、验证阶段分页 K 的复用。比较之前先对齐 PD 分离或混部、批大小和模型版本。[DeepSeek-V4.1-Flash PD & Colocate Serving](https://www.lmsys.org/blog/2026-11-19-deepseek-v41-h20/)
+- 2026-11 · LMSYS　分别看固定批大小下的解码时间，以及外部存储扩大最大批大小后能达到的吞吐。两张图回答不同问题。[XM-Sparse](https://www.lmsys.org/blog/2026-11-04-xm-sparse/)
+- 2026-12 · NVIDIA 与 SGLang 团队　沿一条受约束的 beam，追踪 Trie-Head 怎样筛选合法候选、多个分支怎样共享前缀读取，以及解码阶段怎样减少启动开销。最后回到正确性和适用范围一节，确认约束来自哪里。[Generative Retrieval in SGLang](https://www.lmsys.org/blog/2026-12-11-sglang-generative-retrieval/)
+
+##### MoE 权重与通信
+
+- 2026-09 · FlashInfer　按 dispatch、激活量化、两次 grouped GEMM 和结果回收画出单个持续运行的 kernel。分别看微基准和 vLLM 端到端数据，记录 EP 度数与每个 rank 的工作量。[MegaMoE in FlashInfer](https://flashinfer.ai/2026/09/22/mega-moe.html)
+- 2026-11 · LMSYS　Hopper 上的 MXFP4 权重怎样转到 FP8 计算？对照 Blackwell 的原生路径，把离线准备、加载后的布局转换和每次前向的代价分开。[Humming in SGLang](https://www.lmsys.org/blog/2026-11-18-humming-sglang/)
+- 2026-12 · LMSYS　把 GPU 显存视作专家缓存。跟踪一批 token 要访问的不同专家数、缺失的专家数、可用槽位，以及一次装不下时如何分批执行。[Paged Experts](https://www.lmsys.org/blog/2026-12-02-paged-experts/)
 
 ##### 多卡通信
 
