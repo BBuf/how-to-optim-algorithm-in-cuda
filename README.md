@@ -4,7 +4,7 @@
 - **[Trace a precision issue in RMSNorm](large-language-model/kernels/RMSNorm%E7%9A%84%E7%B2%BE%E5%BA%A6%E9%99%B7%E9%98%B1%EF%BC%9A%E8%AE%B0%E4%B8%80%E6%AC%A1LLM%E6%8E%A8%E7%90%86%E7%B2%BE%E5%BA%A6%E8%B0%83%E6%9F%A5.md).** Follow an LLM inference discrepancy from the output back to the computation. More cases live in the [inference notebook](large-language-model/README.md).
 - **[Find a paper or engineering blog](RESOURCES.md).** Browse the annotated reading list on CuTe, Triton, PTX, PyTorch, distributed training and inference.
 
-[Three reading routes with exercises](cuda-kernels/learning-routes.md) connect memory profiling, CuTe layouts and inference dispatch to runnable examples. The [H200 skinny BF16 projection study](large-language-model/kernels/sglang-bf16-skinny/) includes per-shape kernel names and timings for SGLang.
+[Three reading routes with exercises](cuda-kernels/learning-routes.md) connect memory profiling, CuTe layouts and inference dispatch to runnable examples. [Three CPU exercises](cuda-kernels/learning-routes.md#三个可复算的问题) cover FP4 scale storage, expert reuse and timing variability on H200. The [H200 skinny BF16 projection study](large-language-model/kernels/sglang-bf16-skinny/) includes per-shape kernel names and timings for SGLang.
 
 ## Follow a reduction from v0 to v8
 
