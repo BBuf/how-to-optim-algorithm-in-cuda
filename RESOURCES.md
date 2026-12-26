@@ -1,10 +1,10 @@
 # 学习资源汇总
 
-> 本文件汇总了 BBuf 发布的 CUDA / 大模型学习笔记公众号文章，以及 CUDA 和大模型 Infra 相关的优质外部博客资源。
+[我写过的 CUDA 笔记和译文](#20-公众号学习笔记)放在前面。找某个问题的原文，可以直接跳到下面的专题。
 
-带练习的学习路线　[访存与 profiling](cuda-kernels/learning-routes.md#访存与-profiling) · [CuTe 到 Tensor Core](cuda-kernels/learning-routes.md#cute-到-tensor-core) · [推理 kernel 实战](cuda-kernels/learning-routes.md#推理-kernel-实战)。
+动手试试　[访存与 profiling](cuda-kernels/learning-routes.md#访存与-profiling) · [CuTe 到 Tensor Core](cuda-kernels/learning-routes.md#cute-到-tensor-core) · [推理 kernel 实战](cuda-kernels/learning-routes.md#推理-kernel-实战)。
 
-从文章到数据　[CuTe DSL 与 Blackwell 流水线](#cute-dsl-与-blackwell-流水线) · [Triton 与 Gluon 的调度实验](#triton-与-gluon-的调度实验) · [推理性能分析](#推理性能分析) · [MoE 权重与通信](#moe-权重与通信) · [三个可复算的问题](cuda-kernels/learning-routes.md#三个可复算的问题)。
+算子与推理　[CuTe DSL 与 Blackwell 流水线](#cute-dsl-与-blackwell-流水线) · [Triton 与 Gluon 的调度实验](#triton-与-gluon-的调度实验) · [推理性能分析](#推理性能分析) · [MoE 权重与通信](#moe-权重与通信) · [三个可复算的问题](cuda-kernels/learning-routes.md#三个可复算的问题)。
 
 GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor Core](#cute-布局与-tensor-core) · [Triton 与 GPU 算子 DSL](#triton-与-gpu-算子-dsl) · [PTX](#ptx-指令与-kernel-启动) · [论文](#架构与编译论文)。
 
@@ -176,6 +176,7 @@ GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor C
 
 ##### CUDA 计时与访存
 
+- [GB300 上的规约](cuda-kernels/reduce/README.md#v0-launch-count)反复读取同一块 64 MiB 的输入。为什么按输入大小算出来的读速率会有 9.63 TB/s？用 NCU 再测时，别漏看 [Nsight Compute 的缓存控制](https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html#cache-control)。
 - 2023-03 · Lawrence Atkins、David MacLeod　从一次错误的主机计时开始，逐个加入 CUDA event、预热、固定时钟和冷缓存，解释同一段代码为何会测出不同时间。[How to Accurately Time CUDA Kernels in Pytorch](https://blog.speechmatics.com/cuda-timings)
 - 2024-03 · Superjomn　分别画出转置时读、写的连续方向，再用 shared memory 在 tile 内交换坐标。文末保留了三种实现耗时接近的结果。[Memory coalescing in CUDA (2) – Matrix Transpose](https://superjomn.github.io/posts/cuda-memory-coalescing-access-matrix-transpose/)
 - 2024-03 · Superjomn　以全局原子加为起点，逐版比较 shared memory、warp shuffle 和每个 block 写回一次的代价，可与本仓 reduce 示例对读。[Reduce kernel in CUDA](https://superjomn.github.io/posts/reduce-cuda/)
@@ -514,6 +515,7 @@ GPU 编程　[CUDA 计时与访存](#cuda-计时与访存) · [CuTe 与 Tensor C
 
 ##### 推理性能分析
 
+- SGLang 在 H200 上的一个例子。Qwen3-8B 的 gate/up 用 TP=2 时，每张卡的 N 恰好等于 12,288，卡在单行 GEMV 判断的边界上。[TP=1 的实测和 TP=2、4 的推算](large-language-model/kernels/sglang-bf16-skinny/) · [Hopper 对 M、N、K 的限制](https://github.com/sgl-project/sglang/blob/eb5e1dfe32d4a53798f3f066ce9e22d7bae59be3/python/sglang/kernels/ops/gemm/hopper_bf16_gemv.py#L70-L85)
 - 2026-02 · PyTorch　把 Mamba-2 中 SSD 的中间张量和多次 kernel 调用列出来，再追踪融合后还剩哪些瓶颈。对照文中 occupancy 分析和 vLLM 接入部分。[Accelerating Mamba2 with Kernel Fusion](https://pytorch.org/blog/accelerating-mamba2-with-kernel-fusion/)
 - 2026-03 · PyTorch　沿 `score_mod` 从 Python 走到 Inductor 生成的 CuTe DSL，再对照 FlashAttention-4 流水线里分数修改和掩码各自介入的位置。[FlexAttention + FlashAttention-4](https://pytorch.org/blog/flexattention-flashattention-4-fast-and-flexible/)
 - 2026-09 · FlashInfer　重点看 Autotuner v2。先写下服务实际使用 eager 还是 CUDA Graph，再决定候选 kernel 的计时方式。[Open Kernels and Smarter Autotuning](https://flashinfer.ai/2026/09/22/flashinfer-v07.html)

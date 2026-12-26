@@ -1,6 +1,8 @@
 # H200 上 SGLang 的 BF16 skinny projection 实际走哪条路径？
 
-在 2026-12-10 的 SGLang main 上，Hopper 的 `gemv` 后端已经能从普通 BF16 线性层走到专用 kernel。在一张 H200 上测 Qwen3-8B 的两个 TP=1 投影，只有合并 QKV 的 M=1 命中了它。M 从 2 到 192 时，这两个投影在 `auto` 和 `gemv` 下都调用了 `F.linear`。下表的 M 是一次矩阵乘输入的行数。[原始问题 #28](https://github.com/BBuf/how-to-optim-algorithm-in-cuda/issues/28) · [实测 SGLang 源码 7a7c0c71](https://github.com/sgl-project/sglang/tree/7a7c0c7140b8a95396b61606bd28632dbac94c48)
+[有人问](https://github.com/BBuf/how-to-optim-algorithm-in-cuda/issues/28)，明明设了 `--bf16-gemm-backend gemv`，怎么还是跑到了 `F.linear`？
+
+我在 H200 上把 Qwen3-8B 的 QKV 和 gate/up 各测了 192 个形状。开了 `gemv`，384 个形状里也只有一个用到了 Hopper 的单行 kernel，合并 QKV、M=1。把输入多加一行，或者行数不变换成 gate/up，都回到了 `F.linear`。下面的 M 指一次矩阵乘的输入行数。数据来自 [2026-12-10 的 SGLang 源码](https://github.com/sgl-project/sglang/tree/7a7c0c7140b8a95396b61606bd28632dbac94c48)，TP=1。
 
 ## 从模型配置到两个形状
 
@@ -13,17 +15,31 @@
 | gemv | QKV | hopper_bf16_gemv | F.linear |
 | gemv | gate/up | F.linear | F.linear |
 
-这里经过了 `ServerArgs` 配置、scheduler runtime context、`initialize_bf16_gemm_config` 和真正的 `UnquantizedLinearMethod.apply`。每个 eager 形状分别观察一次实际 Python 调用并用 Torch Profiler 记录一次 GPU launch。QKV 的 M=1 在 `gemv` 下记录到 `sglang::hopper_bf16_gemv_kernel<6144u, 4096u, 1u, 2u, 8u, true>`，换成 `auto` 则记录到 `nvjet_sm90_tst_64x8_64x16_4x1_v_bz_TNT`。同样是 `F.linear`，QKV 在 M=192 时已经换成 `nvjet_sm90_tst_144x64_64x8_2x1_v_bz_TNN`。[auto 的 384 条记录](data/auto.csv) · [gemv 的 384 条记录](data/gemv.csv)
+[sweep.py](sweep.py) 用 `ServerArgs` 设置后端，发布 scheduler runtime context，再调用 `initialize_bf16_gemm_config`。测的是 `UnquantizedLinearMethod.apply`，没有加载整套模型权重。每个 eager 形状分别观察一次实际 Python 调用并用 Torch Profiler 记录一次 GPU launch。QKV 的 M=1 在 `gemv` 下记录到 `sglang::hopper_bf16_gemv_kernel<6144u, 4096u, 1u, 2u, 8u, true>`，换成 `auto` 则记录到 `nvjet_sm90_tst_64x8_64x16_4x1_v_bz_TNT`。同样是 `F.linear`，QKV 在 M=192 时已经换成 `nvjet_sm90_tst_144x64_64x8_2x1_v_bz_TNN`。[auto 的 384 条记录](data/auto.csv) · [gemv 的 384 条记录](data/gemv.csv)
 
 ## 为什么和旧 issue 的结论不同？
 
 - 最初的 Hopper BF16 GEMV 由 Qwen3.8-27B 的支持 PR 引入。CUDA C++ 模板把输入向量放进 shared memory，每个 warp 计算连续的输出行，用带 evict-first 策略的加载读取权重，warp 内规约后直接写结果。[引入 kernel 的 #34859](https://github.com/sgl-project/sglang/pull/34859) · [实测版本的 CUDA 实现](https://github.com/sgl-project/sglang/blob/7a7c0c7140b8a95396b61606bd28632dbac94c48/python/sglang/kernels/jit/csrc/gemm/hopper_bf16_gemv.cuh)
-- 提问引用的版本 `a55ab7d5` 中，`apply` 进入 dispatcher 的确只检查 `is_cutedsl()`。2026-10-19 合入的 #44518 把这个判断改成了 `is_cutedsl() or is_gemv()`。#42124 是另一个提议，同一问题要以运行版本中的入口为准。[旧入口](https://github.com/sgl-project/sglang/blob/a55ab7d5ae1bba59ac351e55026fe7f7644ecc5f/python/sglang/srt/layers/quantization/unquant.py#L592) · [已合入的 #44518](https://github.com/sgl-project/sglang/pull/44518/files) · [提议 #42124](https://github.com/sgl-project/sglang/pull/42124)
+- 提问引用的版本 `a55ab7d5` 中，`apply` 进入 dispatcher 的确只检查 `is_cutedsl()`。2026-10-19 合入的 #44518 把这个判断改成了 `is_cutedsl() or is_gemv()`。另一个改同一处的 #42124 已于 12 月 14 日关闭，没有合并。[旧入口](https://github.com/sgl-project/sglang/blob/a55ab7d5ae1bba59ac351e55026fe7f7644ecc5f/python/sglang/srt/layers/quantization/unquant.py#L592) · [已合入的 #44518](https://github.com/sgl-project/sglang/pull/44518/files) · [提议 #42124](https://github.com/sgl-project/sglang/pull/42124)
 - 在实测版本中，Hopper 上显式选择 `gemv` 才会安装这两个 Hopper 特化。单行 kernel 有 M、N、K、对齐和连续性限制。QKV 符合其中的 `n < 12288`；gate/up 的 N=24576 落在排除区间 `[12288,32768)`。另有 tiny GEMV，范围是 M=1…4、N≤64，且 K 需满足额外条件。这个分支覆盖的矩阵比这两个投影窄得多。[SGLang dispatch](https://github.com/sgl-project/sglang/blob/7a7c0c7140b8a95396b61606bd28632dbac94c48/python/sglang/srt/layers/quantization/unquant.py#L723) · [单行选择条件](https://github.com/sgl-project/sglang/blob/7a7c0c7140b8a95396b61606bd28632dbac94c48/python/sglang/kernels/ops/gemm/hopper_bf16_gemv.py#L57) · [tiny GEMV 选择条件](https://github.com/sgl-project/sglang/blob/7a7c0c7140b8a95396b61606bd28632dbac94c48/python/sglang/kernels/ops/gemm/hopper_bf16_tiny_gemv.py#L28)
+
+## TP 改成 2，gate/up 能用上这个 kernel 吗？
+
+我又对了一遍 [SGLang 的 BF16 入口](https://github.com/sgl-project/sglang/blob/eb5e1dfe32d4a53798f3f066ce9e22d7bae59be3/python/sglang/srt/layers/quantization/unquant.py#L1227-L1242)。在 `eb5e1dfe` 这版里，设为 `gemv` 能进入 dispatcher。接下来要看传给它的 `weight.shape[0]`，也就是**这一张卡**上的 N。
+
+Qwen3 [沿用 Qwen2MLP](https://github.com/sgl-project/sglang/blob/eb5e1dfe32d4a53798f3f066ce9e22d7bae59be3/python/sglang/srt/models/qwen3.py#L58)，[gate 和 up 各输出 12,288 列](https://github.com/sgl-project/sglang/blob/eb5e1dfe32d4a53798f3f066ce9e22d7bae59be3/python/sglang/srt/models/qwen2.py#L93-L100)。[列并行层](https://github.com/sgl-project/sglang/blob/eb5e1dfe32d4a53798f3f066ce9e22d7bae59be3/python/sglang/srt/layers/linear.py#L487-L496)把两份输出分别切开，再把本卡的两份拼起来。固定 M=1、K=4096，按 [Hopper 的形状判断](https://github.com/sgl-project/sglang/blob/eb5e1dfe32d4a53798f3f066ce9e22d7bae59be3/python/sglang/kernels/ops/gemm/hopper_bf16_gemv.py#L70-L85) 算一下。
+
+| MLP 的 TP | 每张卡的 gate/up 宽度 N | 通过单行 GEMV 形状检查？ |
+| ---: | ---: | --- |
+| 1 | 12,288 + 12,288 = 24,576 | 否 |
+| 2 | 6,144 + 6,144 = 12,288 | 否，判断用的是 `n < 12288` |
+| 4 | 3,072 + 3,072 = 6,144 | 是，与上面 TP=1 时的 QKV 同形状 |
+
+TP=2 恰好卡在等号上。TP=4 这行很适合拿来做下一次实验。还得检查[前面的分支、bias、连续性和 16 字节对齐](https://github.com/sgl-project/sglang/blob/eb5e1dfe32d4a53798f3f066ce9e22d7bae59be3/python/sglang/srt/layers/quantization/unquant.py#L776-L816)，再用 profiler 看发射了哪个 kernel。这里的 TP=2 和 TP=4 都是按源码推算的，CSV 只测了 TP=1。
 
 ## 选中专用 kernel 后快了多少？
 
-单位为每次投影的微秒数，取 5 组均值的中位数。Eager 数据包含 Python 逐次提交造成的 GPU 空隙。另取七个 M，将相同投影连续捕获 20 次，一次 CUDA Graph replay 测整组后除以 20。捕获时观察 Python 路径，回放时单独用 profiler 记录 GPU kernel。两种计时都在复用相同的输入和权重，未主动清空缓存或锁定时钟。
+单位为每次投影的微秒数，取 5 组均值的中位数。Eager 逐次从 Python 提交调用，如果两次调用之间 GPU 在等下一次提交，这段空隙也会计入时间。另取七个 M，将相同投影连续捕获 20 次，一次 CUDA Graph replay 测整组后除以 20。捕获时观察 Python 路径，回放时单独用 profiler 记录 GPU kernel。两种计时都在复用相同的输入和权重，未主动清空缓存或锁定时钟。
 
 | 投影 | M | Eager auto | Eager gemv | Graph auto | Graph gemv |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -34,7 +50,7 @@
 | gate/up | 1 | 51.26 | 51.44 | 49.82 | 49.73 |
 | gate/up | 192 | 66.18 | 65.17 | 61.01 | 60.42 |
 
-在这次 M=1 的 QKV graph 测量里，默认库 kernel 快了 2.42 µs。M=2 时两个后端发射同名 kernel，eager 差 2.45 µs，而 graph 回放只差 0.11 µs。评估新的 skinny-GEMM 分支时，可以拿这两个投影按 M 对比相同执行模式下的 library kernel；是否采用 Triton 或 CUTLASS 仍要由候选实现在同样形状下的误差和耗时决定。这些数据覆盖单张 H200 上的一层投影，模型端到端延迟还取决于其他层、调度和实际批次。[auto graph 记录](data/auto-graph.csv) · [gemv graph 记录](data/gemv-graph.csv)
+M=1 的 QKV 确实用上了专用 kernel，图回放却比默认库 kernel 慢了 2.42 µs。再看 M=2，两个后端发射的是同名 kernel，eager 差了 2.45 µs，图回放只差 0.11 µs。可以用[这个小脚本](../../../cuda-kernels/learning-routes.md#3-多大差异值得继续测)把五组均值摊开看。这里只测了一层投影，换成整模型还要看各层的形状和调度出来的实际批次。[auto graph 记录](data/auto-graph.csv) · [gemv graph 记录](data/gemv-graph.csv)
 
 ![H200 上 QKV 和 gate/up 在 auto 与 gemv 设置下的延迟，中位数单位为微秒](latency.png)
 
@@ -42,18 +58,16 @@
 
 ## 从耗时曲线追到 kernel 切换
 
-想判断某个 M 上的突变是不是 SGLang 切换了后端，可以从两个方向对照。同一个输入换后端，检查 Python 路径和 GPU 符号。然后固定后端，让 M 只增加 1，观察实际 launch 名称。
-
-在本目录用 Python 标准库复算，第一条命令检查全部 796 条记录，第二条列出相邻 M 的每一次符号变化。
+在本目录运行下面两条命令。第一条检查 796 条记录。第二条把相邻 M 的 GPU 符号变化列出来，只用 Python 标准库。
 
 ```sh
 python3 audit.py
 python3 audit.py --transitions
 ```
 
-**同一个 M。** Eager 的 384 对记录中，383 对的 GPU 符号相同。Graph 的 14 对中有 13 对相同。两种模式唯一的例外都是 QKV 的 M=1。启用 `gemv` 后，即使 Python 多经过一层 dispatcher，也可能仍然落入相同的 `F.linear` kernel。仅凭两条线有高低差，无法说明专用 kernel 被选中。
+固定 M 换后端。Eager 的 384 对记录中，383 对的 GPU 符号相同。Graph 的 14 对中有 13 对相同。两种模式唯一的例外都是 QKV 的 M=1。启用 `gemv` 后，即使 Python 多经过一层 dispatcher，也可能仍然落入相同的 `F.linear` kernel。仅凭两条线有高低差，无法说明专用 kernel 被选中。
 
-**同一个后端。** QKV 走 `auto` 时，从 M=1 到 192 共出现 21 次相邻 GPU 符号变化。走 `gemv` 时有 22 次，多出 M=1 到 2 的切换。gate/up 在两种设置下各有 19 次变化。取 QKV 的一个例子，耗时单位为 µs。
+固定后端，让 M 每次加 1。QKV 走 `auto` 时，从 M=1 到 192 共出现 21 次相邻 GPU 符号变化。走 `gemv` 时有 22 次，多出 M=1 到 2 的切换。gate/up 在两种设置下各有 19 次变化。取 QKV 的一个例子，耗时单位为 µs。
 
 | M | auto | gemv | 两个后端共同记录的 GPU 符号 |
 | ---: | ---: | ---: | --- |

@@ -1,6 +1,6 @@
 # large-language-model
 
-大语言模型与 AI Infra 相关学习笔记与技术文章。
+想知道同一个 `F.linear` 怎么会跑出不同的 kernel，可以从 [H200 上 Qwen3 的两个投影](kernels/sglang-bf16-skinny/)看起。文中用到的计时和 GPU 符号都在 [CSV 里](kernels/sglang-bf16-skinny/data/)。
 
 - [源码与工程笔记](#源码与工程笔记) · [课程与会议回放](#课程与会议回放) · [译文与译述](#译文与译述) · [转载与署名文章](#转载与署名文章)
 - 相关外部原文见[总资源表的 Attention 与 MoE](../RESOURCES.md#attention-与-moe)和[多卡通信](../RESOURCES.md#多卡通信)。

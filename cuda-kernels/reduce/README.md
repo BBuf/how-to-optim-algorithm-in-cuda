@@ -1,20 +1,14 @@
-## reduce优化学习笔记
+# CUDA 规约优化学习笔记
 
-这里记录学习 NIVDIA 的[reduce优化官方博客](https://developer.download.nvidia.com/assets/cuda/files/reduction.pdf) 做的笔记。完整实验代码见：https://github.com/BBuf/how-to-optim-algorithm-in-cuda
-
-### 问题介绍
-
-通俗的来说，Reduce就是要对一个数组求 sum，min，max，avg 等等。Reduce又被叫作规约，意思就是递归约减，最后获得的输出相比于输入一般维度上会递减。比如 nvidia 博客上这个 Reduce Sum 问题，一个长度为 8 的数组求和之后得到的输出只有一个数，从 1 维数组变成一个标量。本文就以 Reduce Sum 为例来记录 Reduce 优化。
+我跟着 Mark Harris 的 [Optimizing Parallel Reduction in CUDA](https://developer.download.nvidia.com/assets/cuda/files/reduction.pdf) 写了 v0 到 v8。拿下面 8 个数求和，一个 block 就够了。可要是每个 block 都交回来一个数，最后谁负责把它们加起来？
 
 ![](https://img-blog.csdnimg.cn/img_convert/bb6194a511233e71cacae2355f9f66d3.png)
 
-### 硬件环境
-
-NVIDIA A100-PCIE-40GB , 峰值带宽在 1555 GB/s , CUDA版本为11.8.
+[最初的 A100 笔记](#构建baseline)记的是各版本的 kernel 时间，环境是 A100 PCIe 40 GB（峰值带宽 1555 GB/s）、CUDA 11.8。后来加的 [compare.cu](compare.cu) 单独测了第一轮，又测了从读入数组到只剩一个数的总时间。
 
 ### H200 reduction benchmark
 
-同样的 33,554,432 个 FP32 元素，第一轮产生部分和、完整规约产生一个标量，两种计时回答不同的问题。下表在一张 NVIDIA H200 上使用现有 v0、v8 kernel 和 CUB 的 `DeviceReduce::Sum`。驱动 595.71.05，NVCC 13.0.88，CUB 3.0.1。编译命令中的 `-arch=native` 在这张卡上选择 SM90。
+在 H200 上给 v0、v8 和 CUB 各喂 33,554,432 个 FP32 数。第一眼看，v8 的 34.84 µs 比 CUB 的 36.37 µs 快。可这时 v8 还有 1,056 个数没加完。跟 `DeviceReduce::Sum` 比，得看下表最后两行。
 
 | 操作 | 输出个数 | 7 组均值的中位数（µs） |
 | --- | ---: | ---: |
@@ -24,7 +18,11 @@ NVIDIA A100-PCIE-40GB , 峰值带宽在 1555 GB/s , CUDA版本为11.8.
 | v8 完整规约 | 1 | 37.70 |
 | CUB 完整规约 | 1 | 36.37 |
 
-每组在默认 stream 的一对 CUDA events 之间执行 50 次相同操作，先预热 10 次。输入、CUB 临时存储和输出预先分配；在计时前把输出复制回主机核对总和。输入是重复的 `-6,…,6`，用 64 位整数在 CPU 累加得到 `-11`。第一轮的检查在 CPU 上把所有部分和相加。v0 完整规约按 131072 → 512 → 2 → 1 写回；最后两个部分和后面预留零，供原示例中的整块加载读取。v8 完整规约调用原 kernel 两次。这里的 CUB 时间包含完整的设备规约调用。[原始 35 组记录](h200.csv) · [计时和检查代码](compare.cu)
+v0 的四轮分别写回 131,072、512、2、1 个数。[v0](reduce_v0_baseline.cu) 每一轮的输入都要补零到 256 的倍数。最后一轮仍会读足 256 个元素，所以缓冲区剩下的 254 个位置要填零。v8 第二轮只发一个 block，循环读完上一轮的部分和。
+
+[H200 的 35 组数据](h200.csv)用驱动 595.71.05、NVCC 13.0.88、CUB 3.0.1 测得，`-arch=native` 在这张卡上选 SM90。先分配好输入、输出和 CUB 的临时存储，预热 10 次。每组在默认 stream 的一对 CUDA event 之间执行 50 次，除以 50 得到单次耗时。
+
+输入循环取 `-6,…,6`，CPU 用 64 位整数累加得 `-11`。[H200 当时的程序](https://github.com/BBuf/how-to-optim-algorithm-in-cuda/blob/937bc3953232a3b27d289561168cb2368b99ecae/cuda-kernels/reduce/compare.cu#L33-L43)把第一轮的部分和拷回 CPU 相加、核对总和。[现在的比较程序](compare.cu)还会在计时前逐个核对部分和，下面的 GB300 实验用的就是这一版。
 
 在本目录编译，两份原示例的 main 在编译时改名，比较程序直接调用原 kernel。
 
@@ -34,6 +32,8 @@ nvcc -O3 -arch=native -dc -Dmain=demo_v8 reduce_v8_shfl_down_sync_pack.cu -o /tm
 nvcc -O3 -std=c++17 -arch=native compare.cu /tmp/reduce-v0.o /tmp/reduce-v8.o -o /tmp/compare-reduce
 /tmp/compare-reduce
 ```
+
+<a id="v0-launch-count"></a>
 
 ### GB300 实验：为什么多一个元素会多一次 launch？
 
@@ -56,9 +56,37 @@ nvcc -O3 -std=c++17 -arch=native compare.cu /tmp/reduce-v0.o /tmp/reduce-v8.o -o
 - 65,537 → 257 → 2 → 1，第三轮只为两个部分和启动一个 block。
 - v8 固定两轮。第二轮用一个 block 循环处理第一轮的所有输出，第一轮的 block 数上限是 1,216。即使只有一个元素，比较程序也保留第二轮，所以小输入未必占优。
 
-**如何检查尾部？** [比较程序](compare.cu) 为 v0 的输入和中间结果补零至 256 的倍数。v8 按真实长度读取。每个完整 `float4` 所在的 block 是 `(元素下标 / 4 / 256) % blocks`（整数除法），末尾 1…3 个标量由 block 0 处理。例如 N=1,027 时，5 个 block 中只有第一个读到完整向量和尾部，另外四个应写 0。计时前 CPU 逐个核对两种第一轮的每个输出，最后核对三种完整规约的标量。小整数周期输入便于精确比对，没覆盖任意浮点数的舍入误差。
+#### 第五个 block 启动了，第二个 block 怎么还没读到数据？
 
-**为什么不直接报带宽？** 本次重复读取同一块分配，没有冲刷缓存或锁频。以 v8 第一轮为例，输入从 64 MiB 增加到 128 MiB 时，耗时从 6.967 增加到 24.943 µs。用输入长度除以这个时间只能描述逻辑读速率。要判断哪一级缓存命中、实际有多少字节经过 HBM，需要另采硬件计数器。
+[v8](reduce_v8_shfl_down_sync_pack.cu) 用标量个数算 grid 大小，线程却一次读一个 `float4`。一个 block 有 256 个线程，一趟能读 1,024 个数。末尾凑不齐向量的 1 到 3 个数，交给全局线程 0 到 2。
+
+输入 1,027 个数时，5 个 block 都启动了，只有 block 0 读到数据。这个例子还有个巧合，1,027 正好是 13 的倍数，所有部分和都是 0。再加一个数试试，原来的三个尾数凑成了一个新的 `float4`，由 block 1 读取。
+
+下面用 Python 按输入下标推算两个结果。1,028 这个点没有测 GPU 时间。
+
+```sh
+python3 - <<'PY'
+for n in (1027, 1028):
+    partial = [0] * ((n + 255) // 256)  # 这两个大小都没碰到 grid 上限
+    for i in range(n):
+        block = (i // 4 // 256) % len(partial) if i < n // 4 * 4 else 0
+        partial[block] += i % 13 - 6
+    print(n, partial, sum(partial))
+PY
+```
+
+```text
+1027 [0, 0, 0, 0, 0] 0
+1028 [-15, 9, 0, 0, 0] -6
+```
+
+如果把这四个数也加到 block 0，最后的 `-6` 依然正确。这就是我想逐个检查部分和的原因。换成普通浮点输入，还要考虑加法顺序带来的舍入误差。
+
+#### 计时能换算成 HBM 带宽吗？
+
+v8 第一轮读 64 MiB 用了 6.967 µs，按输入大小算约 9.63 TB/s。输入翻倍到 128 MiB，时间却涨到 24.943 µs。这两组实验都反复读取同一块内存，没有清缓存或锁频。要知道有多少数据真正经过 HBM，还得看 DRAM 读写计数器。
+
+用 Nsight Compute 复查时注意 [Cache Control](https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html#cache-control)。默认情况下，每次 replay 前都会清缓存。想保留程序预热产生的缓存状态，可以用 `--replay-mode application --cache-control none`，比较每次程序运行中同一轮的 launch。
 
 在当前目录先按上面的命令编译。省略参数沿用 33,554,432 个元素，传入多个长度则生成一份 CSV。只复算历史记录时，运行最后两条命令即可，使用 Python 标准库。
 
@@ -73,8 +101,6 @@ python3 summarize.py gb300.csv --capacity 1216
 
 ![Two GB300 kernel launches read and write 134,227,460 logical bytes in total.](gb300-logical-traffic.png)
 
-重跑 reduce_v8 时怎样对账带宽
-
 在本目录编译当前示例，用 Nsight Systems 记录 CUDA kernel 的执行，再读摘要。同名的两次 launch 会聚合到一行；在 GUI 的 CUDA GPU 时间线上可按 launch 顺序区分。这里无需开启设备级周期采样。
 
 ```bash
@@ -83,36 +109,29 @@ nsys profile --trace=cuda --sample=none --cpuctxsw=none -o reduce ./v8 33554432
 nsys stats --report cuda_gpu_kern_sum --format csv reduce.nsys-rep
 ```
 
-本次 GB300 示例用 CUDA 13.0.88、Nsight Systems 2025.3.2 跑出 1216 个 block。第一个 kernel 读 `N` 个 float、写 `B` 个部分和，第二个读 `B` 个部分和、写一个 float。把两个 kernel 的执行时间相加，对应的逻辑流量为 `4 * (N + 2*B + 1)` 字节。上述输入对应 134,227,460 字节，报告中的 `Instances` 为 2。分母取同一行的 `Total Time`；如果看端到端延迟，还要另算 CPU 准备、拷贝及两次 launch 之间的空隙。
+这次 GB300 的 trace 用的是 CUDA 13.0.88、Nsight Systems 2025.3.2，第一轮启动了 1,216 个 block。第一个 kernel 读 `N` 个 float、写 `B` 个部分和，第二个读 `B` 个部分和、写一个 float。把两个 kernel 的执行时间相加，对应的逻辑流量为 `4 * (N + 2*B + 1)` 字节。上述输入对应 134,227,460 字节，报告中的 `Instances` 为 2。分母取同一行的 `Total Time`；如果看端到端延迟，还要另算 CPU 准备、拷贝及两次 launch 之间的空隙。
 
 该算法字节数计入请求的读写，L2 复用、内存事务粒度和 profiler 的计数范围会影响实际 DRAM 流量。与硬件百分比比较时，应先核对是 DRAM 字节、有效带宽还是峰值占比，以及 GB/s 与 GiB/s 的单位。单次冷启动 trace 适合检查 launch 和数量，做性能对比另需预热和重复采样。[有效带宽公式](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#effective-bandwidth-calculation) · [Nsight Systems 报告说明](https://docs.nvidia.com/nsight-systems/UserGuide/index.html)
 
 ### 构建BaseLine
 
-在问题介绍一节中的 Reduce 求和图实际上就指出了 BaseLine 的执行方式，我们将以树形图的方式去执行数据累加，最终得到总和。但由于GPU没有针对 global memory 的同步操作，所以博客指出我们可以通过将计算分成多个阶段的方式来避免 global memrory 的操作。如下图所示：
+回到最初的 v0。我用的是普通的 CUDA kernel，`__syncthreads()` 只能等到本 block 的线程都到齐。不同 block 的部分和先写回 global memory，再在同一个 stream 上启动下一轮规约。原来的 [v0 示例](reduce_v0_baseline.cu) 只做了其中第一轮。
 
 ![](https://img-blog.csdnimg.cn/img_convert/7518d2f8f104f891eccbc39f12722986.png)
 
-接着 NVIDIA 博客给出了 BaseLine 算法的实现：
+![Mark Harris 的第一版规约 kernel](https://img-blog.csdnimg.cn/a8a8a33ada644dee8f6263d076282595.png)
 
+每个线程从 `g_idata` 读一个数到 shared memory。block 内的线程两两相加，最后由线程 0 把结果写到 `g_odata[blockIdx.x]`。
 
-![在这里插入图片描述](https://img-blog.csdnimg.cn/a8a8a33ada644dee8f6263d076282595.png)
-
-这里的 g_idata 表示的是输入数据的指针，而 g_odata 则表示输出数据的指针。然后首先把 global memory 数据 load 到 shared memory 中，接着在 shared memory 中对数据进行 Reduce Sum 操作，最后将 Reduce Sum 的结果写会 global memory 中。
-
-但接下来的这页 PPT 指出了 Baseine 实现的低效之处：
+这版慢在哪里？
 
 ![](https://img-blog.csdnimg.cn/img_convert/e0cd168829a81a1dffc29f0cb2bb4acc.png)
 
-这里指出了2个问题，一个是warp divergent，另一个是取模这个操作很昂贵。这里的warp divergent 指的是对于启动 BaseLine Kernel 的一个 block 的 warp 来说，它所有的 thread 执行的指令都是一样的，而 BaseLine Kernel 里面存在 if 分支语句，一个 warp 的32个 thread 都会执行存在的所有分支，但只会保留满足条件的分支产生的结果。
+看 `tid % (2*s) == 0` 这个条件。第一轮 `s=1`，每个 warp 只有偶数编号的线程做加法。第二轮 `s=2`，又只剩下 8 个。除了取模的开销，一个 warp 里做加法的线程也越来越少。
 
 ![](https://img-blog.csdnimg.cn/img_convert/beb847251d3db7562ef41acb5d915c9e.png)
 
-我们可以在第8页PPT里面看到，对于每一次迭代都会有两个分支，分别是有竖直的黑色箭头指向的小方块（有效计算的线程）以及其它没有箭头指向的方块，所以每一轮迭代实际上都有大量线程是空闲的，无法最大程度的利用GPU硬件。
-
-> 从这个PPT我们可以计算出，对于一个 Block 来说要完成Reduce Sum，一共有8次迭代，并且每次迭代都会产生warp divergent。
-
-接下来我们先把 BaseLine 的代码抄一下，然后我们设定好一个 GridSize 和 BlockSize 启动 Kernel 测试下性能。在PPT的代码基础上，我么补充一下内存申请以及启动 Kernel 的代码。
+按我这里的 256 个线程算，规约一共要 8 轮，最后一轮只有线程 0 把 `sdata[128]` 加到 `sdata[0]` 上。其余线程不做加法，也要到达循环里的 `__syncthreads()`。
 
 ```c++
 #include <cuda.h>
@@ -653,9 +672,9 @@ profile结果：
 
 可以看到基于 warp 原语 `__shfl_down_sync` 进行优化之后，带宽利用率可以达到 87.42% ，并且耗时也是最低的。
 
-## PyTorch BlockReduce + Pack + 选择更更合理的 GridSize
+## PyTorch BlockReduce + Pack + 选择 GridSize
 
-最后我们在 reduce_v7_shfl_down_sync 的基础上加上数据 Pack，并且使用 OneFlow 的自动选择 GridSize （Block数量）的函数来计算 GridSize 。代码实现如下：
+最后我在 v7 的基础上把 4 个数打包读取，用 OneFlow 的方法算 grid 大小。
 
 当前[可运行示例](reduce_v8_shfl_down_sync_pack.cu)对两次 launch 都处理标量尾部。可用 `nvcc -O3 -arch=native reduce_v8_shfl_down_sync_pack.cu -o v8 && ./v8 513` 验证。第一阶段 3 个 block 生成 3 个部分和，第二阶段没有完整的 float4，3 个值全部通过尾部路径读入。每个 warp 的 lane 0 写入 shared 后，需要一次块级屏障再交给 warp 0；写之前没有跨 warp 的数据依赖。下面的旧版片段和 A100 测量用来对照优化过程。
 
